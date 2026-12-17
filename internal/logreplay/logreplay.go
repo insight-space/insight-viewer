@@ -1,4 +1,4 @@
-// Package logreplay 日志回放服务：解析日志文件（CSV / JSONL，云港 运单查询记录 导出格式），
+// Package logreplay 日志回放服务：解析日志文件（CSV / TSV / JSONL 与平台运行时文本日志），
 // 按时间轴以可调倍速回放，事件每 100ms 批量经注入的 Emitter 推送前端。
 // 包不依赖 wails（Emitter / FilePicker 由 main 注入），便于单元测试。
 package logreplay
@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-// LogEvent 单条查询日志（字段与 云港 运单查询记录 对应）
+// LogEvent 单条查询事件日志
 type LogEvent struct {
 	Time         int64   `json:"time"`         // unix 秒
 	QueryNo      string  `json:"queryNo"`
@@ -341,7 +341,7 @@ func sample(events []LogEvent, max int) []LogEvent {
 
 // ---------- 解析 ----------
 
-// Parse 解析日志内容：首行以 '{' 开头按 JSONL；云港 运行时文本日志（GoFrame
+// Parse 解析日志内容：首行以 '{' 开头按 JSONL；平台运行时文本日志（GoFrame
 // `ts [LEVEL] {trace} [Tag] msg`）按行扫描「查询完成/查询失败退款」重建事件；否则按 CSV/TSV。
 func Parse(b []byte) (events []LogEvent, skipped int, err error) {
 	b = bytes.TrimPrefix(bytes.TrimSpace(b), []byte("\ufeff"))
@@ -427,7 +427,7 @@ func (r *rawEvent) normalize() (LogEvent, bool) {
 	return ev, true
 }
 
-// ---------- 云港 运行时文本日志 ----------
+// ---------- 平台运行时文本日志 ----------
 
 // parseTextLog GoFrame 文本日志（`ts [LEVEL] {trace} [Tag] msg`）：
 // 「查询完成: k=v, ...」→ SUCCESS 事件；「查询失败退款: k=v, ...」→ FAILED 事件；
@@ -503,12 +503,11 @@ func adapterTag(line string) (channel, tid string, ok bool) {
 
 // adapterChannels 适配器名（去 Adapter 后缀）→ 渠道编码
 var adapterChannels = map[string]string{
-	"Xunfeng":    "XUNFENG",
+	"Xunfeng": "XUNFENG",
 	"Lanjing": "LANJING",
-	"Feiyu":      "FEIYU",
-	"Qianli":     "QIANLI",
-	"Selfapi":     "SELF", // 自营接口
-	"Selfapi":      "SELF", // 自营接口
+	"Feiyu":   "FEIYU",
+	"Qianli":  "QIANLI",
+	"Selfapi": "SELF", // 自营接口
 }
 
 func adapterChannel(tag string) string {

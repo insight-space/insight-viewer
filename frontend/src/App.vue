@@ -451,7 +451,7 @@ function toggleFullscreen(): void {
       </aside>
       <section class="center">
         <div ref="el3d" class="canvas-host"></div>
-        <div v-if="!feedInfo" class="empty-hint">点击下方「打开日志」选择 云港 日志开始回放，或试试「演示数据」</div>
+        <div v-if="!feedInfo" class="empty-hint">点击下方「打开日志」选择查询日志开始回放，或试试「演示数据」</div>
       </section>
       <aside class="col right">
         <ChartPanel ref="pieRef" title="渠道分布" @chart-click="onPieClick" />

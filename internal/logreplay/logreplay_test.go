@@ -10,9 +10,9 @@ func TestParseCSV(t *testing.T) {
 	csv := `created_at,query_no,channel_code,product_code,query_type,cache_hit,status,response_time,amount,customer_id
 2026-12-16 09:00:05,Q1,XUNFENG,TRACK_QUERY,REALTIME,NO,SUCCESS,3200,8.5,3
 2026-12-16 09:00:11,Q2,LANJING,ROUTE_PLAN,CACHE,YES,SUCCESS,120,1.2,5
-2026-12-16 09:00:20,Q3,FEIYU,SIGN_PROOF,REALTIME,NO,FAILED,4800,0,1
+2026-12-16 09:00:20,Q3,FEIYU,ETA_PREDICT,REALTIME,NO,FAILED,4800,0,1
 bad row
-2026-12-16 09:00:33,Q4,SELF,ETA_PREDICT,REALTIME,YES,TIMEOUT,8000,0,2`
+2026-12-16 09:00:33,Q4,SELF,SIGN_PROOF,REALTIME,YES,TIMEOUT,8000,0,2`
 	events, skipped, err := Parse([]byte(csv))
 	if err != nil {
 		t.Fatalf("Parse 失败: %v", err)
@@ -63,13 +63,13 @@ func TestParseTSV(t *testing.T) {
 func TestParseTextLog(t *testing.T) {
 	log := `2026-12-16T00:14:27.574+08:00 [INFO] {999c63807479f11821523669fe4b1bea} [LOG] POST /open/query
 2026-12-16T00:14:27.585+08:00 [INFO] {999c63807479f11821523669fe4b1bea} 定价策略: model=COST_PLUS, source=customer_product, price=1.00
-2026-12-16T00:14:27.592+08:00 [DEBU] {999c63807479f11821523669fe4b1bea} [XunfengAdapter] 加密前的请求参数: {"waybillNo":"WB2026121600001"}
+2026-12-16T00:14:27.592+08:00 [DEBU] {999c63807479f11821523669fe4b1bea} [XunfengAdapter] 加密前的请求参数: {"waybill":"WB2026121600001"}
 2026-12-16T00:14:28.071+08:00 [DEBU] {999c63807479f11821523669fe4b1bea} [XunfengAdapter] 响应状态码: 200
-2026-12-16T00:14:28.077+08:00 [INFO] {999c63807479f11821523669fe4b1bea} 查询完成: queryNo=Q202612160014272qWvAj, product=ETA_PREDICT, customerId=8, waybillNo=WB2026121600001, cacheHit=false, queryType=FRESH, amount=0.08, responseTime=492ms
-2026-12-16T00:14:25.591+08:00 [INFO] {6a817a097479f11820523669469ca38f} 查询完成: queryNo=Q2026121600142574Lyyo, product=TRACK_QUERY, customerId=8, waybillNo=WB2026121600001, cacheHit=true, queryType=CACHE, amount=0.00, responseTime=3ms
-2026-12-16T08:30:55.067+08:00 [ERRO] {db02a9df8b94f118325e3669c6acada7} 查询失败退款: customerId=1, amount=0.10, queryNo=Q20261216083054gfCuUS, reason=2-单号格式不正确[5005]
+2026-12-16T00:14:28.077+08:00 [INFO] {999c63807479f11821523669fe4b1bea} 查询完成: queryNo=Q20261216001427000001, product=ETA_PREDICT, customerId=8, waybillNo=WB2026121600001, cacheHit=false, queryType=FRESH, amount=0.08, responseTime=492ms
+2026-12-16T00:14:25.591+08:00 [INFO] {6a817a097479f11820523669469ca38f} 查询完成: queryNo=Q20261216001425000002, product=TRACK_QUERY, customerId=8, waybillNo=WB2026121600002, cacheHit=true, queryType=CACHE, amount=0.00, responseTime=3ms
+2026-12-16T08:30:55.067+08:00 [ERRO] {db02a9df8b94f118325e3669c6acada7} 查询失败退款: customerId=1, amount=0.10, queryNo=Q20261216083054000003, reason=2-单号格式不正确[5005]
 2026-12-16T09:00:00.000+08:00 [DEBU] {abc} [SelfapiAdapter] 加密前的请求参数: x
-2026-12-16T09:00:01.000+08:00 [INFO] {abc} 查询完成: queryNo=Q9, product=LABEL_PRINT, customerId=2, waybillNo=WB0, cacheHit=false, queryType=FRESH, amount=0.01, responseTime=1.5s
+2026-12-16T09:00:01.000+08:00 [INFO] {abc} 查询完成: queryNo=Q9, product=LABEL_PRINT, customerId=2, waybillNo=WB9, cacheHit=false, queryType=FRESH, amount=0.01, responseTime=1.5s
 2026-12-16T10:00:00.000+08:00 [INFO] {bad} 查询完成: 无效行无kv
 `
 	events, skipped, err := Parse([]byte(log))
@@ -80,7 +80,7 @@ func TestParseTextLog(t *testing.T) {
 		t.Fatalf("事件 %d / 跳过 %d != 4/1", len(events), skipped)
 	}
 	// 时间升序：00:14:25 缓存命中（无渠道）在前
-	if events[0].QueryNo != "Q2026121600142574Lyyo" || !events[0].CacheHit || events[0].ResponseTime != 3 {
+	if events[0].QueryNo != "Q20261216001425000002" || !events[0].CacheHit || events[0].ResponseTime != 3 {
 		t.Fatalf("缓存命中事件解析错误: %+v", events[0])
 	}
 	if events[0].Channel != "" {
@@ -88,12 +88,12 @@ func TestParseTextLog(t *testing.T) {
 	}
 	// 次序：迅风实时查询（渠道聚合 + responseTime 492ms）
 	ev := events[1]
-	if ev.QueryNo != "Q202612160014272qWvAj" || ev.Channel != "XUNFENG" || ev.ResponseTime != 492 || ev.Status != "SUCCESS" {
+	if ev.QueryNo != "Q20261216001427000001" || ev.Channel != "XUNFENG" || ev.ResponseTime != 492 || ev.Status != "SUCCESS" {
 		t.Fatalf("迅风事件解析错误: %+v", ev)
 	}
 	// 失败退款事件
 	ev = events[2]
-	if ev.Status != "FAILED" || ev.QueryNo != "Q20261216083054gfCuUS" || ev.Amount != 0.10 || ev.CustomerID != 1 {
+	if ev.Status != "FAILED" || ev.QueryNo != "Q20261216083054000003" || ev.Amount != 0.10 || ev.CustomerID != 1 {
 		t.Fatalf("失败事件解析错误: %+v", ev)
 	}
 	// SelfapiAdapter → SELF + 1.5s → 1500ms
