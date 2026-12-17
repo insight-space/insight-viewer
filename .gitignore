@@ -3,5 +3,7 @@ node_modules/
 **/dist/
 **/frontend/bindings/
 build/bin/
+bin/
+.task/
 *.log
 .DS_Store
