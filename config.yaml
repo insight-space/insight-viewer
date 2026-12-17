@@ -1,0 +1,4 @@
+# Insight Viewer 配置
+# dataRoot: 数据根目录（models/ 与 scenes/ 的父目录）。
+#   留空则自动从可执行文件目录与当前工作目录向上查找工作区共享 insight-data 目录。
+# dataRoot: ""

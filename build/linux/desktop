@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=Insight Viewer
+Comment=Insight 数字孪生大屏驾驶舱
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/viewer %u
+Terminal=false
+Type=Application
+Icon=viewer
+Categories=Utility;
+StartupWMClass=viewer
+
+ 

@@ -1,0 +1,17 @@
+{
+	"fixed": {
+		"file_version": "0.1.0",
+		"product_version": "0.1.0"
+	},
+	"info": {
+		"0409": {
+			"FileVersion": "0.1.0",
+			"ProductVersion": "0.1.0",
+			"CompanyName": "Insight",
+			"FileDescription": "Insight 数字孪生大屏驾驶舱",
+			"LegalCopyright": "(c) 2026, Insight",
+			"ProductName": "Insight Viewer",
+			"Comments": "Insight 数字孪生平台大屏驾驶舱"
+		}
+	}
+}
