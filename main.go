@@ -9,6 +9,7 @@ import (
 	"insight/viewer/internal/config"
 	"insight/viewer/internal/logreplay"
 	"insight/viewer/internal/scene"
+	"insight/viewer/internal/sceneport"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -28,6 +29,7 @@ func main() {
 	}
 	sceneSvc := scene.NewService(dataRoot)
 	assetSvc := asset.NewService(dataRoot)
+	portSvc := sceneport.NewService(dataRoot)
 
 	app := application.New(application.Options{
 		Name:        "Insight Viewer",
@@ -74,6 +76,9 @@ func main() {
 		},
 	)
 	app.RegisterService(application.NewService(logSvc))
+
+	// 场景包导入：.iscene 解包入数据根（studio 导出的场景在此打开）
+	app.RegisterService(application.NewService(NewImportSceneService(app, portSvc)))
 
 	if err := app.Run(); err != nil {
 		log.Fatal(err)

@@ -3,6 +3,7 @@ import { ref, onMounted, onBeforeUnmount } from 'vue'
 import * as echarts from 'echarts'
 import { Events } from '@wailsio/runtime'
 import * as SceneService from '../bindings/insight/viewer/internal/scene/service'
+import * as ImportSceneService from '../bindings/insight/viewer/importsceneservice'
 import * as LogReplay from '../bindings/insight/viewer/internal/logreplay/service'
 import { ToggleFullscreen } from '../bindings/insight/viewer/windowservice'
 import type { SceneMeta } from '../bindings/insight/viewer/internal/scene/models'
@@ -60,6 +61,25 @@ let chartFlushTimer: ReturnType<typeof setInterval> | null = null
 // 渠道 → 料仓 twin（联动聚焦用），场景加载后建立
 const channelTwin = new Map<string, string>()
 const nameTwin = new Map<string, string>()
+
+/** 导入场景包（.iscene）：解包入数据根后刷新列表并切换到新场景（成功以切换场景为反馈，失败走 sceneError） */
+const importingScene = ref(false)
+async function importScene(): Promise<void> {
+  importingScene.value = true
+  sceneError.value = ''
+  try {
+    const sceneID = await ImportSceneService.Import()
+    if (sceneID) {
+      const list = (await SceneService.List()) ?? []
+      sceneList.value = list
+      if (list.some(s => s.id === sceneID)) await switchScene(sceneID)
+    }
+  } catch (e) {
+    sceneError.value = '场景导入失败：' + (e as Error).message
+  } finally {
+    importingScene.value = false
+  }
+}
 
 // ---------- 场景加载 ----------
 onMounted(async () => {
@@ -415,6 +435,9 @@ function toggleFullscreen(): void {
         <select v-model="sceneId" class="scene-select" title="切换场景" @change="switchScene(sceneId)">
           <option v-for="s in sceneList" :key="s.id" :value="s.id">{{ s.name }}（{{ s.twinCount }} 孪生体）</option>
         </select>
+        <button class="fs import-btn" :disabled="importingScene" title="导入场景包（.iscene）" @click="importScene">
+          {{ importingScene ? '…' : '⬒ 导入' }}
+        </button>
         <span v-if="selectedName" class="selected">◈ {{ selectedName }}</span>
         <span v-if="sceneError" class="err">{{ sceneError }}</span>
       </div>
@@ -498,6 +521,14 @@ html, body, #app { height: 100%; margin: 0; }
   cursor: pointer;
 }
 .selected { font-size: 13px; color: #00e5ff; white-space: nowrap; }
+.import-btn {
+  width: auto;
+  padding: 0 10px;
+  font-size: 12.5px;
+  color: #9fd8ff;
+  white-space: nowrap;
+}
+.import-btn:disabled { opacity: 0.5; cursor: wait; }
 .err { font-size: 12px; color: #ff5a6e; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .spacer { flex: 1; }
 .fs {
