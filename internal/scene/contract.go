@@ -26,7 +26,25 @@ func versionError(version string) error {
 // UnmarshalJSON 在打开、导入导出和 Wails 保存请求中使用相同的文档格式。
 func (d *SceneDoc) UnmarshalJSON(data []byte) error {
 	type document SceneDoc
-	var doc document
+	// 直接打开共享工程时仅识别 Studio 的制作字段，返回给展示端的仍是运行时文档。
+	var doc struct {
+		document
+		Layers []struct {
+			Name   string `json:"name"`
+			Hidden bool   `json:"hidden"`
+			Locked bool   `json:"locked"`
+		} `json:"layers"`
+		Views []struct {
+			Name   string `json:"name"`
+			Camera Camera `json:"camera"`
+		} `json:"views"`
+		Twins []struct {
+			SceneTwin
+			Group   string   `json:"group"`
+			Layer   string   `json:"layer"`
+			Pending []string `json:"pending"`
+		} `json:"twins"`
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	err := dec.Decode(&doc)
@@ -36,7 +54,13 @@ func (d *SceneDoc) UnmarshalJSON(data []byte) error {
 	if err != nil {
 		return err
 	}
-	*d = SceneDoc(doc)
+	*d = SceneDoc(doc.document)
+	if doc.Twins != nil {
+		d.Twins = make([]SceneTwin, len(doc.Twins))
+		for i, t := range doc.Twins {
+			d.Twins[i] = t.SceneTwin
+		}
+	}
 	return nil
 }
 

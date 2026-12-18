@@ -109,6 +109,22 @@ func TestForwardReferences(t *testing.T) {
 	checkJSON(t, doc, connected)
 }
 
+func TestReadSharedStudioScene(t *testing.T) {
+	data := strings.Replace(connected, `"twins":`, `"views":[{"name":"评审","camera":{"position":[1,2,3],"target":[0,0,0],"fov":45}}],"layers":[{"name":"泵组","hidden":true,"locked":true}],"twins":`, 1)
+	data = strings.Replace(data, `"id":"a"`, `"id":"a","group":"一组","layer":"泵组"`, 1)
+	data = strings.Replace(data, `"end":{"twinId":"b","anchorId":"out"}`, `"pending":["end"]`, 1)
+	doc, err := readDoc(t, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkJSON(t, doc, strings.Replace(connected, `,"end":{"twinId":"b","anchorId":"out"}`, "", 1))
+	for _, key := range []string{`"hidden":true`, `"group":"一组"`} {
+		if _, err := readDoc(t, strings.Replace(data, key, `"unknown":true`, 1)); err == nil {
+			t.Fatalf("不应放宽未知字段检查: %s", key)
+		}
+	}
+}
+
 func TestInvalidReferences(t *testing.T) {
 	for _, tc := range []struct{ name, from, to, location, issue string }{
 		{"version", `"1.1"`, `"9.0"`, "version", "9.0"},
