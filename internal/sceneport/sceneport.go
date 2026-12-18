@@ -181,6 +181,8 @@ func (s *Service) Import(zipPath string) (string, error) {
 		return "", ErrBadPackage
 	}
 
+	// 本次导入创建的目录不能导致同一模型后续文件被跳过。
+	preexisting := make(map[string]bool)
 	for _, f := range zr.File {
 		if f.Name == "manifest.json" || !validEntry(f.Name) {
 			continue
@@ -195,8 +197,16 @@ func (s *Service) Import(zipPath string) (string, error) {
 			if id == "" {
 				continue
 			}
-			// 幂等：模型 id 目录已存在则跳过（不覆盖本地已有）
-			if _, err := os.Stat(filepath.Join(s.dataRoot, "models", id)); err == nil {
+			exists, checked := preexisting[id]
+			if !checked {
+				_, err := os.Stat(filepath.Join(s.dataRoot, "models", id))
+				if err != nil && !os.IsNotExist(err) {
+					return "", err
+				}
+				exists = err == nil
+				preexisting[id] = exists
+			}
+			if exists {
 				continue
 			}
 			dest = filepath.Join(s.dataRoot, filepath.FromSlash(f.Name))
