@@ -511,7 +511,7 @@ function toggleFullscreen(): void {
           {{ importingScene ? '…' : '⬒ 导入' }}
         </button>
         <span v-if="selectedName" class="selected">◈ {{ selectedName }}</span>
-        <span v-if="sceneError" class="err">{{ sceneError }}</span>
+        <span v-if="sceneError" class="err" role="alert" :title="sceneError">{{ sceneError }}</span>
       </div>
       <div class="spacer"></div>
       <button class="fs" title="全屏" @click="toggleFullscreen">⤢</button>
@@ -579,7 +579,7 @@ html, body, #app { height: 100%; margin: 0; }
   background: linear-gradient(180deg, rgba(20, 33, 56, 0.9), rgba(13, 21, 36, 0.6));
   border-bottom: 1px solid rgba(53, 208, 255, 0.2);
 }
-.brand { display: flex; align-items: baseline; gap: 8px; }
+.brand { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
 .logo { color: #35d0ff; font-size: 18px; }
 .title { font-size: 17px; font-weight: 700; letter-spacing: 2px; }
 .sub { font-size: 12px; color: #7d93ad; letter-spacing: 2px; }
@@ -596,7 +596,8 @@ html, body, #app { height: 100%; margin: 0; }
   cursor: pointer;
 }
 .selected { font-size: 13px; color: #00e5ff; white-space: nowrap; }
-.import-btn {
+.fs.import-btn {
+  flex: none;
   width: auto;
   padding: 0 10px;
   font-size: 12.5px;
@@ -604,7 +605,7 @@ html, body, #app { height: 100%; margin: 0; }
   white-space: nowrap;
 }
 .import-btn:disabled { opacity: 0.5; cursor: wait; }
-.err { font-size: 12px; color: #ff5a6e; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.err { --wails-draggable: no-drag; font-size: 12px; color: #ff5a6e; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .spacer { flex: 1; }
 .fs {
   --wails-draggable: no-drag;

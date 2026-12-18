@@ -138,7 +138,8 @@ export class Viewer3D {
           onOne()
           return
         }
-        const modelId = twin.asset || twin.assetId
+        // 旧包的 asset 可能是相对路径，LoadGLB 需要与清单一致的模型 ID。
+        const modelId = twin.assetId || twin.asset
         try {
           const gltf = await this.loadGLB(modelId)
           if (this.disposed) return

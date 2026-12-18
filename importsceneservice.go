@@ -9,8 +9,8 @@ import (
 	"insight/viewer/internal/sceneport"
 )
 
-// ImportSceneService 场景包导入（wails 绑定）：.iscene 包解包入数据根（模型幂等、场景覆盖更新），
-// 前端随后刷新场景列表即可打开。对话框经 app 原生实现（须在 app 创建后注册）。
+// ImportSceneService 校验并导入 .iscene，已有场景与模型仅在内容一致时复用。
+// 对话框经 app 原生实现（须在 app 创建后注册）。
 type ImportSceneService struct {
 	app  *application.App
 	port *sceneport.Service
