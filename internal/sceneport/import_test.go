@@ -13,18 +13,37 @@ import (
 	"testing"
 )
 
-// 用现行 v1 旧包（没有 files 字段）验证向后兼容和顺序无关。
 type zipEntry struct{ path, body string }
 
-func legacyEntries() []zipEntry {
-	return []zipEntry{
+func testEntries(t *testing.T) []zipEntry {
+	t.Helper()
+	entries := []zipEntry{
 		{"manifest.json", `{"kind":"insight-scene","version":1,"sceneId":"line","models":["pump"]}`},
 		{"meta.json", `{"id":"line","name":"Line"}`},
-		{"scene.json", `{"twins":[{"id":"device","assetId":"pump","type":"mesh"}]}`},
+		{"scene.json", packageScene(t, "pump")},
 		{"models/pump/meta.json", `{"id":"pump"}`},
 		{"models/pump/model.png", "png"},
 		{"models/pump/model.glb", "abc"},
 	}
+	updateFileList(t, entries)
+	return entries
+}
+
+func updateFileList(t *testing.T, entries []zipEntry) {
+	t.Helper()
+	var mf Manifest
+	if err := json.Unmarshal([]byte(entries[0].body), &mf); err != nil {
+		t.Fatal(err)
+	}
+	mf.Files = nil
+	for _, e := range entries[1:] {
+		mf.Files = append(mf.Files, FileInfo{Path: e.path, Size: int64(len(e.body)), SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(e.body)))})
+	}
+	b, err := json.Marshal(mf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries[0].body = string(b)
 }
 
 func packEntries(t *testing.T, entries []zipEntry) string {
@@ -94,7 +113,7 @@ func assertRejected(t *testing.T, root, path, detail string) {
 }
 
 func TestReverseImport(t *testing.T) {
-	entries := legacyEntries()
+	entries := testEntries(t)
 	slices.Reverse(entries)
 	path := packEntries(t, entries)
 	root := t.TempDir()
@@ -120,7 +139,7 @@ func TestReverseImport(t *testing.T) {
 }
 
 func TestImportTargetConflict(t *testing.T) {
-	path := packEntries(t, legacyEntries())
+	path := packEntries(t, testEntries(t))
 	for _, tc := range []struct {
 		file, data string
 		missing    bool
@@ -156,29 +175,41 @@ func TestImportInvalidArchive(t *testing.T) {
 		change       func([]zipEntry) []zipEntry
 	}{
 		{"missing GLB", "model.glb", func(e []zipEntry) []zipEntry { return e[:5] }},
-		{"empty GLB", "model.glb", func(e []zipEntry) []zipEntry { e[5].body = ""; return e }},
+		{"empty GLB", "model.glb", func(e []zipEntry) []zipEntry { e[5].body = ""; updateFileList(t, e); return e }},
 		{"missing meta", "meta.json", func(e []zipEntry) []zipEntry { return slices.Delete(e, 1, 2) }},
 		{"missing scene", "scene.json", func(e []zipEntry) []zipEntry { return slices.Delete(e, 2, 3) }},
 		{"duplicate", "model.glb", func(e []zipEntry) []zipEntry { return append(e, e[5]) }},
 		{"duplicate manifest", "manifest.json", func(e []zipEntry) []zipEntry { return append(e, e[0]) }},
 		{"case alias", "MODEL.GLB", func(e []zipEntry) []zipEntry { return append(e, zipEntry{"models/pump/MODEL.GLB", "conflict"}) }},
 		{"undeclared model", "other", func(e []zipEntry) []zipEntry { return append(e, zipEntry{"models/other/model.glb", "extra"}) }},
-		{"undeclared dependency", "device", func(e []zipEntry) []zipEntry { e[2].body = strings.Replace(e[2].body, "pump", "other", 1); return e }},
-		{"wrong meta", "meta.json", func(e []zipEntry) []zipEntry { e[1].body = `{"id":"other"}`; return e }},
+		{"undeclared dependency", "pump1", func(e []zipEntry) []zipEntry { e[2].body = packageScene(t, "other"); updateFileList(t, e); return e }},
+		{"obsolete version", "1.0", func(e []zipEntry) []zipEntry {
+			e[2].body = `{"version":"1.0","twins":[]}`
+			updateFileList(t, e)
+			return e
+		}},
+		{"wrong meta", "meta.json", func(e []zipEntry) []zipEntry { e[1].body = `{"id":"other"}`; updateFileList(t, e); return e }},
 		{"unsafe path", "..", func(e []zipEntry) []zipEntry { return append(e, zipEntry{"models/pump/../file", "x"}) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			assertRejected(t, t.TempDir(), packEntries(t, tc.change(legacyEntries())), tc.detail)
+			assertRejected(t, t.TempDir(), packEntries(t, tc.change(testEntries(t))), tc.detail)
 		})
 	}
 }
 
 func TestImportChecksFileList(t *testing.T) {
-	entries := legacyEntries()
+	entries := testEntries(t)
 	var manifest map[string]any
 	if err := json.Unmarshal([]byte(entries[0].body), &manifest); err != nil {
 		t.Fatal(err)
 	}
+	delete(manifest, "files")
+	data, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries[0].body = string(data)
+	assertRejected(t, t.TempDir(), packEntries(t, entries), "清单")
 	for _, files := range []any{[]any{}, nil} {
 		manifest["files"] = files
 		data, err := json.Marshal(manifest)
@@ -192,19 +223,11 @@ func TestImportChecksFileList(t *testing.T) {
 
 func TestImportVerifiedPayload(t *testing.T) {
 	// 同长度篡改并重建 ZIP 的 CRC，只有清单摘要能暴露这类变动。
-	entries := legacyEntries()
+	entries := testEntries(t)
 	var mf Manifest
 	if err := json.Unmarshal([]byte(entries[0].body), &mf); err != nil {
 		t.Fatal(err)
 	}
-	for _, e := range entries[1:] {
-		mf.Files = append(mf.Files, FileInfo{Path: e.path, Size: int64(len(e.body)), SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(e.body)))})
-	}
-	b, err := json.Marshal(mf)
-	if err != nil {
-		t.Fatal(err)
-	}
-	entries[0].body = string(b)
 	root := t.TempDir()
 	good := slices.Clone(entries)
 	slices.Reverse(good)
@@ -219,7 +242,7 @@ func TestImportVerifiedPayload(t *testing.T) {
 	assertRejected(t, t.TempDir(), packEntries(t, slices.Delete(slices.Clone(entries), 4, 5)), "model.png")
 	assertRejected(t, t.TempDir(), packEntries(t, append(entries, zipEntry{"models/pump/extra.txt", "x"})), "extra.txt")
 	mf.Files[0].Size++
-	b, err = json.Marshal(mf)
+	b, err := json.Marshal(mf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,15 +252,16 @@ func TestImportVerifiedPayload(t *testing.T) {
 
 func TestImportChecksAllTargetsBeforeInstalling(t *testing.T) {
 	root := t.TempDir()
-	if _, err := NewService(root).Import(packEntries(t, legacyEntries())); err != nil {
+	if _, err := NewService(root).Import(packEntries(t, testEntries(t))); err != nil {
 		t.Fatal(err)
 	}
 	// 同一场景的新包先带入一个新模型，后面的已有模型冲突。不得发布新模型或覆盖旧场景。
-	entries := legacyEntries()
+	entries := testEntries(t)
 	entries[0].body = strings.Replace(entries[0].body, `["pump"]`, `["tank","pump"]`, 1)
-	entries[2].body = `{"twins":[{"id":"a","assetId":"tank"},{"id":"b","assetId":"pump"}]}`
+	entries[2].body = packageScene(t, "tank", "pump")
 	entries[5].body = "xyz"
 	entries = append(entries, zipEntry{"models/tank/model.glb", "tank-data"})
+	updateFileList(t, entries)
 	assertRejected(t, root, packEntries(t, entries), "model.glb")
 }
 
@@ -258,22 +282,15 @@ func TestInstallRollsBackNewDirectories(t *testing.T) {
 }
 
 func TestSceneAssetReferences(t *testing.T) {
-	data := []byte(`{"twins":[
-        {"id":"A","type":"tank","assetId":"tank","asset":"tank/model.glb"},
-        {"id":"B","type":"tank","asset":"tank"},
-        {"id":"C","type":"flowpipe"}
-    ]}`)
-	got, err := sceneAssets(data)
+	doc := packageScene(t, "tank", "tank")
+	got, err := sceneAssets([]byte(doc))
 	if err != nil || len(got) != 1 || got[0].ID != "tank" {
-		t.Fatalf("旧场景引用或去重失败: %+v, %v", got, err)
+		t.Fatalf("场景引用或去重失败: %+v, %v", got, err)
 	}
-	for _, doc := range []string{
-		`{"twins":[{"id":"pump","type":"mesh"}]}`,
-		`{"twins":[{"id":"pump","assetId":"x","asset":"y"}]}`,
-		`{"twins":[{"id":"pump","assetId":"../pump"}]}`,
-	} {
-		if _, err := sceneAssets([]byte(doc)); err == nil || !strings.Contains(err.Error(), "pump") {
-			t.Errorf("应定位非法对象: %s, %v", doc, err)
+	for _, id := range []string{"", "other", "../pump"} {
+		bad := strings.Replace(doc, `"assetId":"tank"`, `"assetId":"`+id+`"`, 1)
+		if _, err := sceneAssets([]byte(bad)); err == nil || !strings.Contains(err.Error(), "pump1") {
+			t.Errorf("应定位非法对象: %s, %v", bad, err)
 		}
 	}
 }

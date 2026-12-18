@@ -138,8 +138,7 @@ export class Viewer3D {
           onOne()
           return
         }
-        // 旧包的 asset 可能是相对路径，LoadGLB 需要与清单一致的模型 ID。
-        const modelId = twin.assetId || twin.asset
+        const modelId = twin.assetId
         if (!modelId) {
           this.cb.onError?.(twin.surface ? `对象 ${twin.id} 尚不支持流动面` : `对象 ${twin.id} 缺少 assetId`)
           onOne()

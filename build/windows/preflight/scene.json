@@ -1,9 +1,12 @@
 {
-  "version": "1.0",
+  "version": "1.1",
+  "revision": 1,
+  "unit": "m",
   "project": "离线预检",
   "twins": [
     {
       "id": "outer",
+      "component": "flowpipe",
       "type": "flowpipe",
       "name": "青色外环",
       "transform": {"p": [0, 1, 0], "r": [0, -42, 0], "s": [1, 1, 1]},
@@ -14,6 +17,7 @@
     },
     {
       "id": "inner",
+      "component": "flowpipe",
       "type": "flowpipe",
       "name": "金色内环",
       "transform": {"p": [0, 1, 0], "r": [0, -42, 0], "s": [1, 1, 1]},

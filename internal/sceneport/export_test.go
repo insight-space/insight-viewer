@@ -16,7 +16,6 @@ import (
 )
 
 const exportMeta = `{"id":"a","name":"A"}`
-const exportScene = `{"twins":[{"id":"pump1","type":"pump","assetId":"asset1"},{"id":"pump2","assetId":"asset1"}]}`
 
 func writeExportFile(t *testing.T, root, name, data string) {
 	t.Helper()
@@ -38,7 +37,7 @@ func TestExportRequiresModelGLB(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root, out := t.TempDir(), t.TempDir()
 			writeExportFile(t, root, "scenes/a/meta.json", exportMeta)
-			writeExportFile(t, root, "scenes/a/scene.json", exportScene)
+			writeExportFile(t, root, "scenes/a/scene.json", packageScene(t, "asset1", "asset1"))
 			if tc.file != "" {
 				writeExportFile(t, root, "models/asset1/"+tc.file, "")
 			}
@@ -53,18 +52,15 @@ func TestExportRequiresModelGLB(t *testing.T) {
 	}
 }
 
-func TestFlowWithExplicitModel(t *testing.T) {
+func TestFlowRejectsExplicitModel(t *testing.T) {
 	root := t.TempDir()
 	writeExportFile(t, root, "scenes/a/meta.json", exportMeta)
-	writeExportFile(t, root, "scenes/a/scene.json", `{"twins":[{"id":"line1","type":"flowline","assetId":"pump","asset":"pump"}]}`)
-	path := filepath.Join(t.TempDir(), "flow.iscene")
-	n, err := NewService(root).Export("a", path)
-	if n != 0 || err == nil || !strings.Contains(err.Error(), "line1") || !strings.Contains(err.Error(), "pump") {
-		t.Fatalf("流动对象显式引用的资产缺失应报错，得到 %d, %v", n, err)
-	}
+	doc := strings.Replace(packageScene(t), `"id":"line1"`, `"id":"line1","assetId":"pump"`, 1)
+	writeExportFile(t, root, "scenes/a/scene.json", doc)
 	writeExportFile(t, root, "models/pump/model.glb", "glb")
-	if n, err = NewService(root).Export("a", path); n != 1 || err != nil {
-		t.Fatalf("流动对象显式引用的模型应打包，得到 %d, %v", n, err)
+	n, err := NewService(root).Export("a", filepath.Join(t.TempDir(), "flow.iscene"))
+	if n != 0 || err == nil || !strings.Contains(err.Error(), "line1") || !strings.Contains(err.Error(), "pump") {
+		t.Fatalf("流动组件不应携带模型引用，得到 %d, %v", n, err)
 	}
 }
 
@@ -72,7 +68,7 @@ func TestExportManifest(t *testing.T) {
 	root, out := t.TempDir(), t.TempDir()
 	want := map[string]string{
 		"meta.json":                  exportMeta,
-		"scene.json":                 exportScene,
+		"scene.json":                 packageScene(t, "asset1", "asset1"),
 		"models/asset1/model.glb":    "glb\x00\xff",
 		"models/asset1/model.sculta": "script",
 		"models/asset1/空文件.txt":      "",
@@ -132,7 +128,7 @@ func TestExportManifest(t *testing.T) {
 func TestExportKeepsOldPackage(t *testing.T) {
 	root, out := t.TempDir(), t.TempDir()
 	writeExportFile(t, root, "scenes/a/meta.json", exportMeta)
-	writeExportFile(t, root, "scenes/a/scene.json", exportScene)
+	writeExportFile(t, root, "scenes/a/scene.json", packageScene(t, "asset1", "asset1"))
 	modelDir := filepath.Join(root, "models", "asset1")
 	writeExportFile(t, modelDir, "model.glb", "glb")
 	check := func(dir string) {
@@ -172,7 +168,7 @@ func (o *failingOutput) Close() error {
 func TestExportCloseErrors(t *testing.T) {
 	root := t.TempDir()
 	writeExportFile(t, root, "scenes/a/meta.json", exportMeta)
-	writeExportFile(t, root, "scenes/a/scene.json", exportScene)
+	writeExportFile(t, root, "scenes/a/scene.json", packageScene(t, "asset1", "asset1"))
 	writeExportFile(t, root, "models/asset1/model.glb", "glb")
 	dir, err := os.Stat(t.TempDir())
 	if err != nil {

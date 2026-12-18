@@ -17,7 +17,7 @@ import (
 
 const Ext = ".iscene"
 
-// Manifest 旧版 v1 只列出模型 ID。新导出另存除 manifest.json 自身以外的逐文件摘要。
+// Manifest 列出模型 ID 和除 manifest.json 自身以外的逐文件摘要。
 type Manifest struct {
 	Version    int        `json:"version"`
 	Kind       string     `json:"kind"`
@@ -25,7 +25,7 @@ type Manifest struct {
 	SceneName  string     `json:"sceneName"`
 	Models     []string   `json:"models"`
 	ExportedAt string     `json:"exportedAt"`
-	Files      []FileInfo `json:"files,omitempty"`
+	Files      []FileInfo `json:"files"`
 }
 
 type FileInfo struct {
@@ -90,25 +90,15 @@ func sceneAssets(data []byte) ([]assetRef, error) {
 	if err != nil {
 		return nil, err
 	}
-	seen := map[string]string{}
+	seen := map[string]bool{}
 	var refs []assetRef
 	for _, t := range doc.Twins {
-		id := t.ModelID()
-		if id == "" {
+		id := t.AssetID
+		if id == "" || seen[id] {
 			continue
 		}
 		twin := strings.TrimSpace(t.ID + " " + t.Name)
-		if !validID(id) {
-			return nil, fmt.Errorf("对象 %s 的资产 ID 缺失或非法: %q", twin, id)
-		}
-		key := strings.ToLower(id)
-		if first, ok := seen[key]; ok {
-			if first != id {
-				return nil, fmt.Errorf("对象 %s 的资产 ID %q 与 %q 冲突", twin, id, first)
-			}
-			continue
-		}
-		seen[key] = id
+		seen[id] = true
 		refs = append(refs, assetRef{ID: id, Twin: twin})
 	}
 	return refs, nil

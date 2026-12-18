@@ -73,11 +73,10 @@ type TwinBinding struct {
 // SceneTwin 场景孪生体（assetId 指向共享资产库模型 id，流动组件无资产）
 type SceneTwin struct {
 	ID        string           `json:"id"`
-	Component string           `json:"component,omitempty"` // 1.1 渲染组件，不随模板名改变
-	Type      string           `json:"type"`                // 模板 id、llm 或 flowpipe/flowline/flowsurface
+	Component string           `json:"component"` // 渲染组件，不随模板名改变
+	Type      string           `json:"type"`      // 模板 id、llm 或 flowpipe/flowline/flowsurface
 	Name      string           `json:"name"`
 	AssetID   string           `json:"assetId,omitempty"`
-	Asset     string           `json:"asset,omitempty"` // 仅兼容 1.0
 	Start     *AnchorRef       `json:"start,omitempty"`
 	End       *AnchorRef       `json:"end,omitempty"`
 	Transform SceneTransform   `json:"transform"`
@@ -87,12 +86,12 @@ type SceneTwin struct {
 	Bindings  []TwinBinding    `json:"bindings,omitempty"` // 数据绑定（引用 insight-data/dataspecs 规范）
 }
 
-// SceneDoc 1.1 在场景内声明所引用的资产和数据规范修订。1.0 不含这些字段。
+// SceneDoc 1.1 在场景内声明所引用的资产和数据规范修订。
 type SceneDoc struct {
 	Version  string       `json:"version"`
 	Project  string       `json:"project"`
-	Revision int          `json:"revision,omitempty"`
-	Unit     string       `json:"unit,omitempty"`
+	Revision int          `json:"revision"`
+	Unit     string       `json:"unit"`
 	Camera   *Camera      `json:"camera,omitempty"`
 	Assets   []SceneAsset `json:"assets,omitempty"`
 	Specs    []SceneSpec  `json:"specs,omitempty"`

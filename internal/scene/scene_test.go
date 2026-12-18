@@ -19,16 +19,18 @@ func writeScene(t *testing.T, root, id, name string) {
 		t.Fatalf("写 meta.json 失败: %v", err)
 	}
 	doc := `{
-  "version": "1.0",
+  "version": "1.1", "revision": 1, "unit": "m",
+  "assets": [{"id":"m1","revision":1}],
+  "specs": [{"id":"logistics-query","revision":1,"fields":["channel"]}],
   "project": "` + name + `",
   "twins": [
     {
-      "id": "t1", "type": "tank", "name": "储罐 1", "assetId": "m1",
+      "id": "t1", "component": "model", "type": "tank", "name": "储罐 1", "assetId": "m1",
       "transform": {"p": [1.5, 0, -2], "r": [0, 90, 0], "s": [1, 1, 1]},
       "bindings": [{"spec": "logistics-query", "role": "route-origin", "when": {"field": "channel", "op": "eq", "value": "XUNFENG"}}]
     },
     {
-      "id": "pipe-1", "type": "flowpipe", "name": "进料管道",
+      "id": "pipe-1", "component": "flowpipe", "type": "flowpipe", "name": "进料管道",
       "transform": {"p": [0, 0.5, 0], "r": [0, 0, 45], "s": [1, 1, 1]},
       "pipe": {"points": [[0,0,0],[2,0,0],[2,1,0]], "radius": 0.12, "speed": 1.5, "color": "#33ccff", "period": 1.2, "autoreverse": true, "beginPercent": 0.25}
     }

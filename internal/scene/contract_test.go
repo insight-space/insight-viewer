@@ -82,7 +82,7 @@ func TestForwardReferences(t *testing.T) {
 func TestInvalidReferences(t *testing.T) {
 	for _, tc := range []struct{ name, from, to, location, issue string }{
 		{"version", `"1.1"`, `"9.0"`, "version", "9.0"},
-		{"legacy version with new fields", `"1.1"`, `"1.0"`, "version", "1.1"},
+		{"obsolete version", `"1.1"`, `"1.0"`, "version", "1.1"},
 		{"revision", `"revision":2`, `"revision":0`, "revision", "0"},
 		{"unit", `"unit":"m"`, `"unit":"cm"`, "unit", "cm"},
 		{"empty ID", `"id":"b"`, `"id":" "`, "twins[2]", "id"},
@@ -92,7 +92,7 @@ func TestInvalidReferences(t *testing.T) {
 		{"duplicate spec", `"specs":[`, `"specs":[{"id":"s","revision":1,"fields":["x"]},`, "specs[1]", "重复"},
 		{"asset revision", `"revision":1`, `"revision":-1`, "assets[0]", "revision"},
 		{"asset", `"assetId":"m"`, `"assetId":"ghost"`, "twins[1]", "ghost"},
-		{"asset alias", `"assetId":"m"`, `"asset":"m"`, "twins[1]", "assetId"},
+		{"missing asset", `"assetId":"m"`, `"assetId":""`, "twins[1]", "assetId"},
 		{"component", `"component":"model"`, `"component":"other"`, "twins[1]", "other"},
 		{"flow mismatch", `"component":"flowline"`, `"component":"flowpipe"`, "twins[0]", "flowpipe"},
 		{"missing end twin", `"twinId":"b"`, `"twinId":"missing"`, "end", "missing"},
@@ -105,7 +105,7 @@ func TestInvalidReferences(t *testing.T) {
 		{"missing position", `"position":[0,1,0],`, "", "anchors[0]", "position"},
 		{"missing target", `"unit":"m"`, `"unit":"m","camera":{"position":[4,2,1],"fov":45}`, "camera", "target"},
 		{"missing fields", `"fields":["running"]`, `"fields":null`, "specs[0]", "fields"},
-		{"null version", `"1.1"`, `null`, "version", "null"},
+		{"null version", `"1.1"`, `null`, "version", "1.1"},
 		{"model type", `"type":"pump"`, `"type":""`, "twins[1]", "type"},
 		{"flow as endpoint", `"twinId":"a"`, `"twinId":"line"`, "start", "line"},
 		{"duplicate field", `["running"]`, `["running","running"]`, "fields[1]", "重复"},
@@ -128,16 +128,20 @@ func TestInvalidReferences(t *testing.T) {
 	}
 }
 
-func TestLegacyIDs(t *testing.T) {
-	if _, err := readDoc(t, `{"version":"1.0","twins":[{"id":"pump","asset":"m"}]}`); err != nil {
-		t.Fatal(err)
-	}
+func TestRejectObsoleteScene(t *testing.T) {
 	for _, data := range []string{
-		`{"version":"1.0","twins":[{"id":"pump","asset":"m"},{"id":"pump","asset":"n"}]}`,
-		`{"version":"1.0","twins":[{"id":"pump","assetId":"m","asset":"n"}]}`,
+		`{"version":"1.0","twins":[{"id":"pump","asset":"m"}]}`,
+		`{"twins":[]}`,
 	} {
-		if _, err := readDoc(t, data); err == nil || !strings.Contains(err.Error(), "pump") {
-			t.Errorf("应定位对象 pump，得到 %v", err)
+		if _, err := readDoc(t, data); err == nil || !strings.Contains(err.Error(), "version") || !strings.Contains(err.Error(), "1.1") {
+			t.Errorf("应拒绝旧文档并提示当前版本: %v", err)
+		}
+	}
+	for _, replacement := range []string{`"asset":"m"`, `"assetId":"m","asset":"m"`} {
+		data := strings.Replace(connected, `"assetId":"m"`, replacement, 1)
+		var doc SceneDoc
+		if err := json.Unmarshal([]byte(data), &doc); err == nil || !strings.Contains(err.Error(), "asset") {
+			t.Errorf("解码时应拒绝废弃字段 asset: %v", err)
 		}
 	}
 }

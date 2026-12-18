@@ -68,11 +68,10 @@ export interface SceneSpec {
 
 export interface SceneTwin {
   id: string
-  component?: 'model' | FlowComponent // 1.1 必填
+  component: 'model' | FlowComponent
   type: string // 模板 id、llm 或流动组件类型
   name: string
   assetId?: string // 模型实例指向 assets 中的固定修订
-  asset?: string // 仅兼容 1.0
   transform: SceneTransform
   start?: AnchorRef
   end?: AnchorRef
@@ -82,16 +81,13 @@ export interface SceneTwin {
   bindings?: TwinBinding[]
 }
 
-export type SceneDoc = {
+export interface SceneDoc {
+  version: '1.1'
   project: string
   twins: SceneTwin[]
-} & ({
-  version: '1.0'
-} | {
-  version: '1.1'
   revision: number
   unit: 'm'
   camera?: { position: Vec3; target: Vec3; fov: number }
   assets?: SceneAsset[]
   specs?: SceneSpec[]
-})
+}

@@ -1,6 +1,7 @@
 package scene
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -17,32 +18,39 @@ func (v *Vec3) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// Parse 用于打开工程、导入和导出。早期场景包省略 version，按 1.0 读取。
+const sceneVersion = "1.1"
+
+func versionError(version string) error {
+	return fmt.Errorf("不支持的场景 version %q，仅支持 %s", version, sceneVersion)
+}
+
+// UnmarshalJSON 在打开、导入导出和 Wails 保存请求中使用相同的文档格式。
+func (d *SceneDoc) UnmarshalJSON(data []byte) error {
+	type document SceneDoc
+	var doc document
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	err := dec.Decode(&doc)
+	if doc.Version != sceneVersion {
+		return versionError(doc.Version)
+	}
+	if err != nil {
+		return err
+	}
+	*d = SceneDoc(doc)
+	return nil
+}
+
+// Parse 读取并校验场景文档。
 func Parse(data []byte) (SceneDoc, error) {
 	var doc SceneDoc
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return SceneDoc{}, fmt.Errorf("解析 scene.json: %w", err)
 	}
-	if doc.Version == "" {
-		// 只有省略字段的旧文档可兼容。显式 null 和空串均非法。
-		var header struct{ Version json.RawMessage }
-		if err := json.Unmarshal(data, &header); err != nil || header.Version != nil {
-			return SceneDoc{}, fmt.Errorf("scene.json: 非法 version %s", header.Version)
-		}
-		doc.Version = "1.0"
-	}
 	if err := doc.Validate(); err != nil {
 		return SceneDoc{}, fmt.Errorf("scene.json: %w", err)
 	}
 	return doc, nil
-}
-
-// ModelID 优先使用 assetId。旧场景也可能只用 asset 存储模型 ID。
-func (t SceneTwin) ModelID() string {
-	if t.AssetID != "" {
-		return t.AssetID
-	}
-	return t.Asset
 }
 
 func validKey(id string) bool {
@@ -55,32 +63,27 @@ func validResourceID(id string) bool {
 
 // Validate 只核对文档内的声明与引用。文件存在性和内容摘要由场景包检查。
 func (d SceneDoc) Validate() error {
-	switch d.Version {
-	case "1.0":
-		if d.Revision != 0 || d.Unit != "" || d.Camera != nil || d.Assets != nil || d.Specs != nil {
-			return fmt.Errorf("version 1.0 不支持工程声明，请使用 1.1")
-		}
-	case "1.1":
-		if d.Revision <= 0 {
-			return fmt.Errorf("revision 必须为正整数，得到 %d", d.Revision)
-		}
-		if d.Unit != "m" {
-			return fmt.Errorf("unit 仅支持 m，得到 %q", d.Unit)
-		}
-		if c := d.Camera; c != nil {
-			if c.FOV <= 0 || c.FOV >= 180 {
-				return fmt.Errorf("camera.fov 必须在 0 和 180 度之间")
-			}
-			if c.Position == nil || c.Target == nil {
-				return fmt.Errorf("camera 必须提供 position 和 target")
-			}
-			if *c.Position == *c.Target {
-				return fmt.Errorf("camera.position 与 target 不能重合")
-			}
-		}
-	default:
-		return fmt.Errorf("不支持的场景 version %q，仅支持 1.0、1.1", d.Version)
+	if d.Version != sceneVersion {
+		return versionError(d.Version)
 	}
+	if d.Revision <= 0 {
+		return fmt.Errorf("revision 必须为正整数，得到 %d", d.Revision)
+	}
+	if d.Unit != "m" {
+		return fmt.Errorf("unit 仅支持 m，得到 %q", d.Unit)
+	}
+	if c := d.Camera; c != nil {
+		if c.FOV <= 0 || c.FOV >= 180 {
+			return fmt.Errorf("camera.fov 必须在 0 和 180 度之间")
+		}
+		if c.Position == nil || c.Target == nil {
+			return fmt.Errorf("camera 必须提供 position 和 target")
+		}
+		if *c.Position == *c.Target {
+			return fmt.Errorf("camera.position 与 target 不能重合")
+		}
+	}
+
 	if d.Twins == nil {
 		return fmt.Errorf("twins 必须是数组")
 	}
@@ -94,14 +97,6 @@ func (d SceneDoc) Validate() error {
 			return fmt.Errorf("twins[%d].id 重复: %q", i, t.ID)
 		}
 		objects[t.ID] = t
-		if d.Version == "1.0" {
-			if err := validateLegacy(*t); err != nil {
-				return fmt.Errorf("twins[%d] (%s): %w", i, t.ID, err)
-			}
-		}
-	}
-	if d.Version == "1.0" {
-		return nil
 	}
 	// 完成全部索引后才解引用，允许管线排在设备前面。
 	anchors, err := indexAssets(d.Assets)
@@ -139,23 +134,6 @@ func (d SceneDoc) Validate() error {
 				return fmt.Errorf("twins[%d] (%s).bindings[%d]: %w", i, t.ID, j, err)
 			}
 		}
-	}
-	return nil
-}
-
-func validateLegacy(t SceneTwin) error {
-	if t.Component != "" || t.Start != nil || t.End != nil {
-		return fmt.Errorf("version 1.0 不支持 component 或锚点引用，请使用 1.1")
-	}
-	id := t.ModelID()
-	if id == "" && (t.Type == "flowpipe" || t.Type == "flowline" || t.Type == "flowsurface") {
-		return nil
-	}
-	if !validResourceID(id) {
-		return fmt.Errorf("资产 ID 缺失或非法: %q", id)
-	}
-	if t.Asset != "" && t.Asset != id && t.Asset != id+"/model.glb" {
-		return fmt.Errorf("assetId %q 与 asset %q 不一致", id, t.Asset)
 	}
 	return nil
 }
@@ -218,9 +196,7 @@ func indexSpecs(specs []SceneSpec) (map[string]map[string]bool, error) {
 }
 
 func validateComponent(t SceneTwin, anchors map[string]map[string]bool) error {
-	if t.Asset != "" {
-		return fmt.Errorf("1.1 仅使用 assetId，不能填写 asset %q", t.Asset)
-	}
+
 	if t.Transform.S[0] == 0 || t.Transform.S[1] == 0 || t.Transform.S[2] == 0 {
 		return fmt.Errorf("transform.s 各轴缩放不能为零")
 	}

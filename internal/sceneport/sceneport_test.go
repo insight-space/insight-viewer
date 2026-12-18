@@ -1,10 +1,40 @@
 package sceneport
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"insight/viewer/internal/scene"
 )
+
+// 模型可重复引用同一资产。流动线不产生文件依赖。
+func packageScene(t *testing.T, modelIDs ...string) string {
+	t.Helper()
+	doc := scene.SceneDoc{Version: "1.1", Revision: 1, Unit: "m", Project: "test"}
+	tr := scene.SceneTransform{S: scene.Vec3{1, 1, 1}}
+	seen := map[string]bool{}
+	for i, id := range modelIDs {
+		if !seen[id] {
+			doc.Assets = append(doc.Assets, scene.SceneAsset{ID: id, Revision: 1})
+			seen[id] = true
+		}
+		doc.Twins = append(doc.Twins, scene.SceneTwin{
+			ID: fmt.Sprintf("pump%d", i+1), Component: "model", Type: "pump", AssetID: id, Transform: tr,
+		})
+	}
+	doc.Twins = append(doc.Twins, scene.SceneTwin{
+		ID: "line1", Component: "flowline", Type: "flowline", Transform: tr,
+		Line: &scene.FlowLineData{Points: []scene.Vec3{{0, 0, 0}, {1, 0, 0}}, Width: 0.1, Period: 1, Color: "#ffffff"},
+	})
+	data, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
 
 // 环回测试：造临时 dataRoot（场景+两个依赖模型）→ Export → Import 到另一 dataRoot →
 // 断言场景与模型文件一致、幂等导入跳过已有模型。
@@ -16,7 +46,7 @@ func TestExportImportRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	meta := `{"name":"测试场景","updatedAt":"2026-12-17 10:00:00"}`
-	doc := `{"twins":[{"id":"t1","type":"mesh","assetId":"m1"},{"id":"t2","type":"mesh","assetId":"m2"},{"id":"t3","type":"flowline"}]}`
+	doc := packageScene(t, "m1", "m2")
 	if err := os.WriteFile(filepath.Join(sceneDir, "meta.json"), []byte(meta), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -53,25 +53,14 @@ func readManifest(zr *zip.Reader) (Manifest, error) {
 	if err != nil {
 		return mf, fmt.Errorf("读取 manifest.json: %w", err)
 	}
-	// 只有旧版完全省略 files 字段。显式 null 或空数组不能绕过逐文件校验。
-	var raw struct {
-		Manifest
-		Files json.RawMessage `json:"files"`
-	}
-	if err = json.Unmarshal(b, &raw); err != nil {
+	if err = json.Unmarshal(b, &mf); err != nil {
 		return mf, fmt.Errorf("解析 manifest.json: %w", err)
-	}
-	mf = raw.Manifest
-	if raw.Files != nil {
-		if err = json.Unmarshal(raw.Files, &mf.Files); err != nil {
-			return mf, fmt.Errorf("解析文件清单: %w", err)
-		}
-		if len(mf.Files) == 0 {
-			return mf, errors.New("文件清单不能为空")
-		}
 	}
 	if mf.Kind != "insight-scene" || mf.Version != 1 || !validID(mf.SceneID) {
 		return mf, ErrBadPackage
+	}
+	if len(mf.Files) == 0 {
+		return mf, errors.New("文件清单不能为空")
 	}
 	seen := map[string]bool{}
 	for _, id := range mf.Models {
@@ -129,22 +118,18 @@ func stagePackage(stage string, mf Manifest, entries []*zip.File) ([]packageDir,
 			}
 			dir, base = models[parts[1]], parts[2]
 		}
-		if mf.Files != nil {
-			if _, ok := declared[name]; !ok {
-				return nil, fmt.Errorf("文件清单未声明: %s", name)
-			}
+		if _, ok := declared[name]; !ok {
+			return nil, fmt.Errorf("文件清单未声明: %s", name)
 		}
 		dest := filepath.Join(stage, dir.rel, base)
 		info, err := extract(entry, dest)
 		if err != nil {
 			return nil, fmt.Errorf("解包 %s: %w", name, err)
 		}
-		if mf.Files != nil {
-			if declared[name] != info {
-				return nil, fmt.Errorf("文件大小或 SHA-256 与清单不符: %s", name)
-			}
-			delete(declared, name)
+		if declared[name] != info {
+			return nil, fmt.Errorf("文件大小或 SHA-256 与清单不符: %s", name)
 		}
+		delete(declared, name)
 		dir.files = append(dir.files, info)
 	}
 	for name := range declared {
