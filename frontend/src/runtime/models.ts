@@ -36,6 +36,42 @@ function disposeModel(root: THREE.Object3D): void {
   for (const image of images) image.close()
 }
 
+// Sculta 导出的部件是同一根下的独立静态节点。仅在场景副本合批，
+// 实例索引保留命中部件名，根对象继续承载孪生体选择、位姿和绑定。
+export function instanceParts(root: THREE.Object3D): void {
+  const groups = new Map<string, THREE.Mesh[]>()
+  for (const node of root.children) {
+    if (!(node instanceof THREE.Mesh) || !node.userData.sculta?.watertight ||
+        !node.visible || node.children.length || node instanceof THREE.InstancedMesh ||
+        node instanceof THREE.SkinnedMesh || node.morphTargetInfluences || node.animations.length) continue
+    const mat = node.material
+    if (Array.isArray(mat) || !mat.visible || mat.transparent || mat.transmission > 0) continue
+    if (node.matrixAutoUpdate) node.updateMatrix()
+    if (node.matrix.determinant() <= 0) continue
+    const key = [node.geometry.uuid, mat.uuid, node.layers.mask, node.castShadow, node.receiveShadow,
+      node.renderOrder, node.frustumCulled].join('/')
+    const group = groups.get(key)
+    if (group) group.push(node)
+    else groups.set(key, [node])
+  }
+  for (const parts of groups.values()) {
+    if (parts.length < 3) continue
+    const first = parts[0]
+    const batch = new THREE.InstancedMesh(first.geometry, first.material, parts.length)
+    batch.layers.mask = first.layers.mask
+    batch.castShadow = first.castShadow
+    batch.receiveShadow = first.receiveShadow
+    batch.renderOrder = first.renderOrder
+    batch.frustumCulled = first.frustumCulled
+    batch.userData.partNames = parts.map(part => part.name)
+    parts.forEach((part, i) => batch.setMatrixAt(i, part.matrix))
+    batch.computeBoundingBox()
+    batch.computeBoundingSphere()
+    root.remove(...parts)
+    root.add(batch)
+  }
+}
+
 interface Asset {
   refs: number
   ready: Promise<THREE.Object3D>

@@ -18,6 +18,38 @@ globalThis.document = { createElement: () => ({ getContext: () => ({
   save() {}, restore() {}, clearRect() {}, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}
 }) }) }
 
+test('静态同材质重复件共享实例，模型选择、局部命中和资源释放保持独立', async () => {
+  const source = new T.Group()
+  const geom = new T.BoxGeometry(), mat = new T.MeshStandardMaterial()
+  for (let i = 0; i < 6; i++) {
+    const node = new T.Mesh(geom, mat)
+    node.name = 'rail_' + i
+    node.position.x = i * 2
+    if (i !== 3) node.userData.sculta = { watertight: true }
+    if (i === 4) node.scale.x = -1
+    if (i === 5) node.material = new T.MeshStandardMaterial({ transparent: true })
+    source.add(node)
+  }
+  const scene = new T.Scene()
+  const runtime = new SceneObjects(scene, async () => source)
+  const twin = { component: 'model', assetId: 'sample', id: 'a', transform: {p:[2,1,3], r:[0,0,0], s:[1,1,1]} }
+  await runtime.add(twin, 1)
+  const root = runtime.entries.get('a')
+  assert.equal(root.children.length, 4)
+  assert.equal(source.children.length, 6)
+  const batch = root.children.find(c => c.isInstancedMesh)
+  assert.equal(batch.count, 3)
+  assert.equal(batch.geometry, geom)
+  scene.updateMatrixWorld()
+  const [hit] = new T.Raycaster(new T.Vector3(6,1,8), new T.Vector3(0,0,-1)).intersectObject(root)
+  assert.equal(runtime.owner(hit.object), 'a')
+  assert.equal(hit.object.userData.partNames[hit.instanceId], 'rail_2')
+  let disposed = 0
+  batch.addEventListener('dispose', () => disposed++)
+  runtime.clear()
+  assert.equal(disposed, 1)
+})
+
 function mesh() {
   const group = new T.Group()
   const mat = new T.MeshStandardMaterial({ map: new T.Texture() })

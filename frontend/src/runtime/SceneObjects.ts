@@ -5,7 +5,7 @@ import { FlowPipe } from './FlowPipe'
 import { FlowLine } from './FlowLine'
 import { FlowSurface } from './FlowSurface'
 import type { FlowPathBase } from './FlowPath'
-import { ModelPool, type ModelRef } from './models'
+import { instanceParts, ModelPool, type ModelRef } from './models'
 import type { FlowPathData, SceneDoc, SceneTransform, SceneTwin } from './types'
 
 export function place(root: THREE.Object3D, { p, r, s }: SceneTransform): void {
@@ -113,6 +113,7 @@ export class SceneObjects {
   }
 
   private attach(twin: SceneTwin, root: THREE.Object3D): void {
+    if (twin.component === 'model') instanceParts(root)
     root.name = twin.id
     root.visible = !this.hidden.has(twin.id)
     place(root, twin.transform)
@@ -196,6 +197,9 @@ export class SceneObjects {
     const obj = this.entries.get(id)
     if (obj) {
       this.scene.remove(obj)
+      for (const part of obj.children) {
+        if (part instanceof THREE.InstancedMesh) part.dispose()
+      }
       this.entries.delete(id)
       this.owners.delete(obj)
     }
