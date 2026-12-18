@@ -62,6 +62,9 @@ func validResourceID(id string) bool {
 
 // Validate 只核对文档内的声明与引用。文件存在性和内容摘要由场景包检查。
 func (d SceneDoc) Validate() error {
+	if err := d.Layout.validate(); err != nil {
+		return fmt.Errorf("layout: %w", err)
+	}
 	if d.Version != sceneVersion {
 		return versionError(d.Version)
 	}

@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { LoadGLB } from '../../bindings/insight/viewer/internal/asset/service'
 import type { SceneDoc } from '../runtime/types'
 import { PacketLayer, type PacketEvent } from '../runtime/PacketLayer'
+import { LayoutLayer } from '../runtime/LayoutLayer'
 import { SceneObjects } from '../runtime/SceneObjects'
 import { glbReader } from '../runtime/models'
 import { setupEnvironment, setView, focusObject, type ViewPreset } from '../runtime/view'
@@ -25,6 +26,7 @@ export class Viewer3D {
   private camera: THREE.PerspectiveCamera
   private orbit: OrbitControls
   private objects = new SceneObjects(this.scene, glbReader(LoadGLB))
+  private site = new LayoutLayer(this.scene)
   private disposeEnvironment = setupEnvironment(this.scene)
   private listeners = new AbortController()
   private packets = new PacketLayer(this.scene)
@@ -89,6 +91,7 @@ export class Viewer3D {
   async loadScene(doc: SceneDoc): Promise<string[]> {
     this.select(null)
     this.packets.clear()
+    this.site.set(doc.layout)
     const errors = await this.objects.load(doc, this.cb.onProgress)
     if (errors && !this.disposed) this.restoreCamera(doc.camera)
     return errors ?? []
@@ -96,12 +99,13 @@ export class Viewer3D {
 
   clearScene(): void {
     this.select(null)
+    this.site.clear()
     this.objects.clear()
     this.packets.clear()
   }
 
   restoreCamera(view?: SceneDoc['camera'] | ViewPreset): void {
-    setView(this.camera, this.orbit, this.objects.bounds(), view ?? 'iso')
+    setView(this.camera, this.orbit, this.objects.bounds().union(this.site.bounds()), view ?? 'iso')
   }
 
   /** 选中高亮（Box3Helper 描边） */

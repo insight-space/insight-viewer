@@ -86,6 +86,10 @@ func sceneAssets(data []byte, revision int) ([]assetRef, error) {
 	if doc.Revision != revision {
 		return nil, fmt.Errorf("场景修订不一致: meta.json %d, scene.json %d", revision, doc.Revision)
 	}
+	return modelRefs(doc), nil
+}
+
+func modelRefs(doc scene.SceneDoc) []assetRef {
 	seen := map[string]bool{}
 	var refs []assetRef
 	for _, t := range doc.Twins {
@@ -97,5 +101,44 @@ func sceneAssets(data []byte, revision int) ([]assetRef, error) {
 		seen[id] = true
 		refs = append(refs, assetRef{ID: id, Twin: twin})
 	}
-	return refs, nil
+	return refs
+}
+
+// 删除仅供编辑的内容，再由打包器计算实际交付文档的摘要。
+func publishedScene(data []byte, revision int) ([]byte, []assetRef, error) {
+	doc, err := scene.Parse(data)
+	if err != nil {
+		return nil, nil, err
+	}
+	if doc.Revision != revision {
+		return nil, nil, fmt.Errorf("场景修订不一致: meta.json %d, scene.json %d", revision, doc.Revision)
+	}
+	changed := doc.Layout != nil
+	if l := doc.Layout; l != nil {
+		l.Step, l.Snap = 0, false
+		if l.Plan != nil {
+			if !l.Plan.Publish {
+				l.Plan = nil
+			} else {
+				l.Plan.Locked = false
+				l.Plan.Hidden = false
+			}
+		}
+		for i := range l.Zones {
+			l.Zones[i].Locked = false
+		}
+		if l.Plan == nil && l.Floor == nil && len(l.Zones) == 0 {
+			doc.Layout = nil
+		}
+	}
+	for i := range doc.Twins {
+		if doc.Twins[i].Locked {
+			doc.Twins[i].Locked = false
+			changed = true
+		}
+	}
+	if changed {
+		data, err = json.MarshalIndent(doc, "", "  ")
+	}
+	return data, modelRefs(doc), err
 }

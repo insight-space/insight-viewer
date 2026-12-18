@@ -71,7 +71,7 @@ func (s *Service) writePackage(sceneID string, outDir os.FileInfo, out io.WriteC
 	if err != nil {
 		return 0, err
 	}
-	refs, err := sceneAssets(scene, info.Revision)
+	scene, refs, err := publishedScene(scene, info.Revision)
 	if err != nil {
 		return 0, err
 	}

@@ -67,6 +67,7 @@ export interface SceneSpec {
 }
 
 export interface SceneTwin {
+  locked?: boolean
   id: string
   component: 'model' | FlowComponent
   type: string // 模板 id、llm 或流动组件类型
@@ -81,7 +82,37 @@ export interface SceneTwin {
   bindings?: TwinBinding[]
 }
 
+export interface FloorPlan {
+  image: string
+  width: number
+  depth: number
+  x: number
+  z: number
+  rotation: number
+  opacity: number
+  hidden?: boolean
+  locked?: boolean
+  publish?: boolean
+}
+
+export interface Zone {
+  name: string
+  points: Vec3[]
+  height: number
+  color: string
+  locked?: boolean
+}
+
+export interface Layout {
+  floor?: { width: number; depth: number; color: string }
+  plan?: FloorPlan
+  zones?: Zone[]
+  step?: number
+  snap?: boolean
+}
+
 export interface SceneDoc {
+  layout?: Layout
   version: '1.1'
   project: string
   twins: SceneTwin[]
