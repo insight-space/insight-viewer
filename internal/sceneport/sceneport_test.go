@@ -58,7 +58,8 @@ func TestExportImportRoundTrip(t *testing.T) {
 		if err := os.MkdirAll(mdir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(mdir, "model.glb"), []byte("glb-"+id), 0o644); err != nil {
+		writeExportFile(t, mdir, "meta.json", `{"id":"`+id+`","source":"import"}`)
+		if err := os.WriteFile(filepath.Join(mdir, "model.glb"), []byte(triangle(t)), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -91,7 +92,7 @@ func TestExportImportRoundTrip(t *testing.T) {
 	// 模型文件一致
 	for _, id := range []string{"m1", "m2"} {
 		got, err := os.ReadFile(filepath.Join(dst, "models", id, "model.glb"))
-		if err != nil || string(got) != "glb-"+id {
+		if err != nil || string(got) != triangle(t) {
 			t.Errorf("model %s 不一致: %v", id, err)
 		}
 	}
@@ -103,7 +104,7 @@ func TestExportImportRoundTrip(t *testing.T) {
 		t.Fatalf("重导入: %v", err)
 	}
 	got, _ := os.ReadFile(filepath.Join(dst, "models", "m1", "model.glb"))
-	if string(got) != "glb-m1" {
+	if string(got) != triangle(t) {
 		t.Errorf("重导入不应覆盖已有模型: got %q", string(got))
 	}
 }

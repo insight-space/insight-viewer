@@ -57,7 +57,8 @@ func TestFlowRejectsExplicitModel(t *testing.T) {
 	writeExportFile(t, root, "scenes/a/meta.json", exportMeta)
 	doc := strings.Replace(packageScene(t), `"id":"line1"`, `"id":"line1","assetId":"pump"`, 1)
 	writeExportFile(t, root, "scenes/a/scene.1.json", doc)
-	writeExportFile(t, root, "models/pump/model.glb", "glb")
+	writeExportFile(t, root, "models/pump/meta.json", `{"id":"pump","source":"import"}`)
+	writeExportFile(t, root, "models/pump/model.glb", triangle(t))
 	n, err := NewService(root).Export("a", filepath.Join(t.TempDir(), "flow.iscene"))
 	if n != 0 || err == nil || !strings.Contains(err.Error(), "line1") || !strings.Contains(err.Error(), "pump") {
 		t.Fatalf("流动组件不应携带模型引用，得到 %d, %v", n, err)
@@ -67,11 +68,10 @@ func TestFlowRejectsExplicitModel(t *testing.T) {
 func TestExportManifest(t *testing.T) {
 	root, out := t.TempDir(), t.TempDir()
 	want := map[string]string{
-		"meta.json":                  exportMeta,
-		"scene.json":                 packageScene(t, "asset1", "asset1"),
-		"models/asset1/model.glb":    "glb\x00\xff",
-		"models/asset1/model.sculta": "script",
-		"models/asset1/空文件.txt":      "",
+		"meta.json":               exportMeta,
+		"scene.json":              packageScene(t, "asset1", "asset1"),
+		"models/asset1/model.glb": triangle(t),
+		"models/asset1/meta.json": `{"id":"asset1","revision":1,"source":"import","glb":"model.glb"}`,
 	}
 	for name, data := range want {
 		if name == "scene.json" {
@@ -82,6 +82,8 @@ func TestExportManifest(t *testing.T) {
 		}
 		writeExportFile(t, root, name, data)
 	}
+	writeExportFile(t, root, "models/asset1/model.sculta", "script")
+	want["meta.json"] = `{"id":"a","name":"A","revision":1,"twinCount":3}`
 	writeExportFile(t, root, "models/asset1/nested/ignored", "nested")
 	writeExportFile(t, out, "a.iscene", "old")
 	n, err := NewService(root).Export("a", filepath.Join(out, "a"))
@@ -115,7 +117,7 @@ func TestExportManifest(t *testing.T) {
 	if len(zr.File) != len(want)+1 || !reflect.DeepEqual(got, want) {
 		t.Fatalf("unexpected payload: %v", got)
 	}
-	if mf.Version != 1 || mf.Kind != "insight-scene" || mf.SceneID != "a" || mf.SceneName != "A" ||
+	if mf.Version != 2 || mf.Kind != "insight-display" || mf.Revision != 1 || mf.Viewer != "1.1" || mf.SceneID != "a" || mf.SceneName != "A" ||
 		len(mf.Models) != 1 || mf.Models[0] != "asset1" || len(mf.Files) != len(got) {
 		t.Fatalf("unexpected manifest: %+v", mf)
 	}
@@ -133,7 +135,8 @@ func TestExportKeepsOldPackage(t *testing.T) {
 	writeExportFile(t, root, "scenes/a/meta.json", exportMeta)
 	writeExportFile(t, root, "scenes/a/scene.1.json", packageScene(t, "asset1", "asset1"))
 	modelDir := filepath.Join(root, "models", "asset1")
-	writeExportFile(t, modelDir, "model.glb", "glb")
+	writeExportFile(t, modelDir, "meta.json", `{"id":"asset1","source":"import"}`)
+	writeExportFile(t, modelDir, "model.glb", triangle(t))
 	check := func(dir string) {
 		t.Helper()
 		writeExportFile(t, dir, "a.iscene", "old")
@@ -172,7 +175,8 @@ func TestExportCloseErrors(t *testing.T) {
 	root := t.TempDir()
 	writeExportFile(t, root, "scenes/a/meta.json", exportMeta)
 	writeExportFile(t, root, "scenes/a/scene.1.json", packageScene(t, "asset1", "asset1"))
-	writeExportFile(t, root, "models/asset1/model.glb", "glb")
+	writeExportFile(t, root, "models/asset1/meta.json", `{"id":"asset1","source":"import"}`)
+	writeExportFile(t, root, "models/asset1/model.glb", triangle(t))
 	dir, err := os.Stat(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

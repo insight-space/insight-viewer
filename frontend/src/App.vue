@@ -71,7 +71,7 @@ let replayQueue = Promise.resolve()
 const channelTwin = new Map<string, string>()
 const nameTwin = new Map<string, string>()
 
-/** 导入场景包（.iscene）：解包入数据根后刷新列表并切换到新场景（成功以切换场景为反馈，失败走 sceneError） */
+/** 导入展示包（.iscene）：解包入数据根后刷新列表并切换到新场景（成功以切换场景为反馈，失败走 sceneError） */
 const importingScene = ref(false)
 async function importScene(): Promise<void> {
   importingScene.value = true
@@ -84,7 +84,7 @@ async function importScene(): Promise<void> {
       if (list.some(s => s.id === sceneID)) await switchScene(sceneID)
     }
   } catch (e) {
-    sceneError.value = '场景导入失败：' + (e as Error).message
+    sceneError.value = '展示包导入失败：' + (e as Error).message
   } finally {
     importingScene.value = false
   }
@@ -100,7 +100,7 @@ onMounted(async () => {
   try {
     const list = (await SceneService.List()) ?? []
     sceneList.value = list
-    if (!list.length) throw new Error('insight-data/scenes 下无可用场景')
+    if (!list.length) throw new Error('暂无场景，请导入 .iscene 展示包')
     const saved = localStorage.getItem(SCENE_KEY) ?? ''
     sceneId.value = list.some(s => s.id === saved) ? saved : list[0].id
     await switchScene(sceneId.value)
@@ -510,7 +510,7 @@ function toggleFullscreen(): void {
         <select v-model="sceneId" class="scene-select" title="切换场景" @change="switchScene(sceneId)">
           <option v-for="s in sceneList" :key="s.id" :value="s.id">{{ s.name }}（{{ s.twinCount }} 孪生体）</option>
         </select>
-        <button class="fs import-btn" :disabled="importingScene" title="导入场景包（.iscene）" @click="importScene">
+        <button class="fs import-btn" :disabled="importingScene" title="导入展示包（.iscene）" @click="importScene">
           {{ importingScene ? '…' : '⬒ 导入' }}
         </button>
         <span v-if="selectedName" class="selected">◈ {{ selectedName }}</span>
