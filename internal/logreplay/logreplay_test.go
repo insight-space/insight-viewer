@@ -2,6 +2,8 @@ package logreplay
 
 import (
 	"fmt"
+	"math"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -241,6 +243,118 @@ func TestSeekAndSample(t *testing.T) {
 	}
 	if got := sample(big, maxBatch); len(got) != maxBatch {
 		t.Fatalf("采样数量 %d != %d", len(got), maxBatch)
+	}
+}
+
+func TestBurstTotals(t *testing.T) {
+	for _, n := range []int{299, 300, 301, 1000} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			events := make([]LogEvent, n)
+			for i := range events {
+				events[i] = LogEvent{Time: 1800000000, QueryNo: fmt.Sprintf("Q%d", i), Status: "SUCCESS", Amount: 1}
+			}
+			s := NewService(nil, nil)
+			s.setFeed(events, 0, "burst")
+			s.playing = true
+			p := s.advance()
+			if p == nil {
+				t.Fatal("未收到回放批次")
+			}
+			if !p.Done || p.Index != n || p.Total != n {
+				t.Fatalf("回放进度异常: done=%v index=%d total=%d", p.Done, p.Index, p.Total)
+			}
+			if len(p.Events) != min(n, 300) {
+				t.Fatalf("动画事件数 %d != %d", len(p.Events), min(n, 300))
+			}
+			got := p.Stats
+			if got.Total != n || got.Success != n || got.Fail != 0 || got.Pending != 0 || got.AmountCents != int64(n)*100 {
+				t.Fatalf("应统计 %d 条成功、%d 分，实际 %+v", n, n*100, got)
+			}
+		})
+	}
+}
+
+func TestSuccessAmountCents(t *testing.T) {
+	for _, tc := range []struct {
+		amount float64
+		want   int64
+	}{
+		{1.005, 101},
+		{0.145, 15},
+		{-1.005, -101},
+		{-0.145, -15},
+		{1.00499, 100},
+		{-1.00499, -100},
+		{0.125, 13},
+		{0.29, 29},
+		{2.5, 250},
+		{1, 100},
+		{math.NaN(), 0},
+		{math.Inf(1), 0},
+		{math.Inf(-1), 0},
+	} {
+		t.Run(fmt.Sprint(tc.amount), func(t *testing.T) {
+			got := summarize([]LogEvent{{Status: "SUCCESS", Amount: tc.amount}})
+			if got.Success != 1 || got.AmountCents != tc.want {
+				t.Fatalf("%g 元应计 1 条成功、%d 分，实际 %+v", tc.amount, tc.want, got)
+			}
+		})
+	}
+}
+
+func TestBurstStatsAcrossTicks(t *testing.T) {
+	// 首拍跨分钟，最后 5 条未被采样，下一拍为空，末拍只有一条。
+	const base = 1800000000
+	events := make([]LogEvent, 1800)
+	for i := range events {
+		events[i] = LogEvent{Time: base - 1, QueryNo: fmt.Sprintf("Q%d", i), Status: "SUCCESS", Channel: "SELF", CustomerID: 1, Amount: 1}
+	}
+	events = append(events,
+		LogEvent{Time: base, Status: "FAILED", Channel: "FEIYU", CustomerID: 2, Amount: 8},
+		LogEvent{Time: base, Status: "TIMEOUT", Channel: "FEIYU", CustomerID: 2, Amount: 8},
+		LogEvent{Time: base, Status: "PENDING", CustomerID: 1, Amount: 8},
+		LogEvent{Time: base, Status: "SUCCESS", Channel: "SELF", CacheHit: true, CustomerID: 2, Amount: 0.125},
+		LogEvent{Time: base, Status: "SUCCESS", CacheHit: true, CustomerID: 9007199254740993, Amount: 0.125},
+		LogEvent{Time: base + 89, Status: "SUCCESS", Channel: "SELF", CustomerID: 1, Amount: 2.5},
+	)
+	s := NewService(nil, nil)
+	s.setFeed(events, 0, "burst")
+	s.SetSpeed(300) // 每拍 30 秒
+	s.playing = true
+
+	checkTick := func(index int, want BatchStats) {
+		t.Helper()
+		p := s.advance()
+		if p == nil {
+			t.Fatal("未收到回放批次")
+		}
+		if p.Index != index || p.Done != (index == len(events)) || len(p.Events) != min(want.Total, 300) {
+			t.Fatalf("回放批次异常: index=%d done=%v events=%d", p.Index, p.Done, len(p.Events))
+		}
+		if !reflect.DeepEqual(p.Stats, want) {
+			t.Fatalf("本拍统计 %+v，预期 %+v", p.Stats, want)
+		}
+	}
+	first := BatchStats{
+		Total: 1805, Success: 1802, Fail: 2, Pending: 1, Cache: 2, AmountCents: 180026,
+		Channels:  map[string]int{"SELF": 1800, "FEIYU": 2, "__CACHE__": 2, "__UNKNOWN__": 1},
+		Customers: map[string]int{"1": 1801, "2": 3, "9007199254740993": 1},
+		Minutes:   []MinuteCount{{Minute: base/60 - 1, Count: 1800}, {Minute: base / 60, Count: 5}},
+	}
+	checkTick(1805, first)
+	checkTick(1805, BatchStats{Channels: map[string]int{}, Customers: map[string]int{}, Minutes: []MinuteCount{}})
+	checkTick(1806, BatchStats{
+		Total: 1, Success: 1, AmountCents: 250,
+		Channels:  map[string]int{"SELF": 1},
+		Customers: map[string]int{"1": 1},
+		Minutes:   []MinuteCount{{Minute: base/60 + 1, Count: 1}},
+	})
+
+	if st := s.Seek(0.5); st.Index != 1805 || !reflect.DeepEqual(st.Stats, &first) {
+		t.Fatalf("跳转后应返回游标前的全量统计，游标 %d，实际 %+v", st.Index, st.Stats)
+	}
+	if s.GetState().Stats != nil {
+		t.Fatal("普通状态不应附带跳转统计")
 	}
 }
 

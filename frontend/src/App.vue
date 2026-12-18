@@ -7,7 +7,7 @@ import * as ImportSceneService from '../bindings/insight/viewer/importsceneservi
 import * as LogReplay from '../bindings/insight/viewer/internal/logreplay/service'
 import { ToggleFullscreen } from '../bindings/insight/viewer/windowservice'
 import type { SceneMeta } from '../bindings/insight/viewer/internal/scene/models'
-import type { FeedInfo } from '../bindings/insight/viewer/internal/logreplay/models'
+import type { BatchStats, FeedInfo } from '../bindings/insight/viewer/internal/logreplay/models'
 import type { SceneTwin } from './viewer/types'
 import type { PacketEvent } from './viewer/PacketLayer'
 import { Viewer3D } from './viewer/Viewer3D'
@@ -49,12 +49,13 @@ const loop = ref(false)
 const progress = ref(0)
 const vtimeText = ref('--:--:--')
 const indexText = ref('0/0')
-const kpi = ref({ total: 0, cache: 0, amount: 0, fail: 0 })
+const emptyKpi = () => ({ total: 0, success: 0, cache: 0, amountCents: 0, fail: 0, pending: 0 })
+const kpi = ref(emptyKpi())
 const tickerEvents = ref<PacketEvent[]>([])
 
 const channelCount = new Map<string, number>() // 渠道 → 查询数（含缓存命中归"缓存"）
 const qpmBuckets: [number, number][] = [] // [minuteUnix, count] 事件顺序到达，增量累计
-const customerStat = new Map<number, number>()
+const customerStat = new Map<string, number>()
 let chartsDirty = false
 let chartFlushTimer: ReturnType<typeof setInterval> | null = null
 
@@ -87,7 +88,7 @@ onMounted(async () => {
     onSelect: onViewerSelect,
     onError: msg => (sceneError.value = msg)
   })
-  // 回放批次：Go logreplay 每 100ms 经窗口事件推送（字段与 web 版 ReplayClock 回调一致）
+  // Go 每 100ms 推送本拍全量统计和有限的可视化样本。
   offTick = Events.On('logreplay:tick', ev => {
     onBatch(ev.data as TickPayload)
   })
@@ -167,19 +168,21 @@ async function applyFeed(info: FeedInfo): Promise<void> {
   await LogReplay.Start()
 }
 
-function resetStats(): void {
-  kpi.value = { total: 0, cache: 0, amount: 0, fail: 0 }
+function resetStats(snapshot?: BatchStats | null): void {
+  kpi.value = emptyKpi()
   channelCount.clear()
   qpmBuckets.length = 0
   customerStat.clear()
   tickerEvents.value = []
   viewer?.clearPackets()
   done.value = false
+  if (snapshot) accumulate(snapshot)
   updateCharts()
 }
 
 // ---------- 回放批次：3D 脉冲 + 统计增量 ----------
 interface TickPayload {
+  stats: BatchStats
   events?: PacketEvent[] | null
   virtualTime: number
   index: number
@@ -200,27 +203,37 @@ function onBatch(p: TickPayload): void {
     progress.value = p.total > 0 ? p.index / p.total : 0
     vtimeText.value = fmtTime(p.virtualTime)
     indexText.value = `${p.index}/${p.total}`
+    if (p.stats.total) {
+      accumulate(p.stats)
+      chartsDirty = true
+    }
     viewer?.feedPackets(p.events ?? [])
-    for (const ev of p.events ?? []) accumulate(ev)
     if (p.events?.length) {
       tickerEvents.value = [...p.events.slice(-8), ...tickerEvents.value].slice(0, 8)
     }
-    chartsDirty = true
   }
 }
 
-function accumulate(ev: PacketEvent): void {
-  kpi.value.total++
-  if (ev.cacheHit) kpi.value.cache++
-  kpi.value.amount += ev.amount
-  if (ev.status !== 'SUCCESS') kpi.value.fail++
-  const chKey = ev.channel || (ev.cacheHit ? '__CACHE__' : '__UNKNOWN__')
-  channelCount.set(chKey, (channelCount.get(chKey) ?? 0) + 1)
-  const minute = Math.floor(ev.time / 60)
-  const last = qpmBuckets[qpmBuckets.length - 1]
-  if (last && last[0] === minute) last[1]++
-  else qpmBuckets.push([minute, 1])
-  customerStat.set(ev.customerId, (customerStat.get(ev.customerId) ?? 0) + 1)
+function mergeCounts(target: Map<string, number>, counts: Partial<Record<string, number>>): void {
+  for (const [key, count] of Object.entries(counts)) {
+    if (count) target.set(key, (target.get(key) ?? 0) + count)
+  }
+}
+
+function accumulate(stats: BatchStats): void {
+  kpi.value.total += stats.total
+  kpi.value.success += stats.success
+  kpi.value.cache += stats.cache
+  kpi.value.amountCents += stats.amountCents
+  kpi.value.fail += stats.fail
+  kpi.value.pending += stats.pending
+  mergeCounts(channelCount, stats.channels)
+  mergeCounts(customerStat, stats.customers)
+  for (const { minute, count } of stats.minutes) {
+    const last = qpmBuckets[qpmBuckets.length - 1]
+    if (last && last[0] === minute) last[1] += count
+    else qpmBuckets.push([minute, count])
+  }
 }
 
 function fmtTime(unix: number): string {
@@ -293,7 +306,7 @@ function updateCharts(): void {
 
   // QPM 每分钟查询量趋势
   trendRef.value?.setOption({
-    grid: { left: 34, right: 12, top: 16, bottom: 22 },
+    grid: { left: 10, right: 12, top: 16, bottom: 4, containLabel: true },
     tooltip: { trigger: 'axis', textStyle: { color: '#cfe3f5' } },
     xAxis: {
       type: 'category',
@@ -306,7 +319,10 @@ function updateCharts(): void {
         type: 'line',
         data: qpmBuckets.map(([, n]) => n),
         smooth: true,
-        symbol: 'none',
+        symbol: qpmBuckets.length === 1 ? 'circle' : 'none',
+        symbolSize: 7,
+        itemStyle: { color: '#4da3ff' },
+        label: { show: qpmBuckets.length === 1, position: 'bottom', color: '#cfe3f5' },
         lineStyle: { color: '#4da3ff', width: 1.5 },
         areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
           { offset: 0, color: 'rgba(77,163,255,0.35)' },
@@ -394,9 +410,8 @@ async function onToggle(): Promise<void> {
 }
 
 async function onSeek(frac: number): Promise<void> {
-  await LogReplay.Seek(frac)
-  viewer?.clearPackets()
-  await recomputeStats()
+  const state = await LogReplay.Seek(frac)
+  resetStats(state.stats)
 }
 
 async function onSpeed(x: number): Promise<void> {
@@ -406,15 +421,6 @@ async function onSpeed(x: number): Promise<void> {
 async function onLoop(v: boolean): Promise<void> {
   loop.value = v
   await LogReplay.SetLoop(v)
-}
-
-/** 拖动进度后按新游标重算累计统计 */
-async function recomputeStats(): Promise<void> {
-  resetStats()
-  const events = (await LogReplay.Snapshot()) ?? []
-  const st = await LogReplay.GetState()
-  for (let i = 0; i < Math.min(st.index, events.length); i++) accumulate(events[i])
-  updateCharts()
 }
 
 /** 沉浸全屏（wails 窗口级，无边框） */
@@ -447,7 +453,7 @@ function toggleFullscreen(): void {
     </header>
     <main class="body">
       <aside class="col left">
-        <KpiCards :total="kpi.total" :cache-rate="kpi.total ? kpi.cache / kpi.total : 0" :amount="kpi.amount" :fail="kpi.fail" />
+        <KpiCards v-bind="kpi" />
       </aside>
       <section class="center">
         <div ref="el3d" class="canvas-host"></div>

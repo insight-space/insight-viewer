@@ -8,6 +8,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"math"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -20,9 +21,9 @@ import (
 
 // LogEvent 单条查询事件日志
 type LogEvent struct {
-	Time         int64   `json:"time"`         // unix 秒
+	Time         int64   `json:"time"` // unix 秒
 	QueryNo      string  `json:"queryNo"`
-	Channel      string  `json:"channel"`      // XUNFENG/LANJING/FEIYU/QIANLI/SELF，空=未知
+	Channel      string  `json:"channel"` // XUNFENG/LANJING/FEIYU/QIANLI/SELF，空=未知
 	Product      string  `json:"product"`
 	CacheHit     bool    `json:"cacheHit"`
 	Status       string  `json:"status"`       // SUCCESS/FAILED/TIMEOUT/PENDING
@@ -40,20 +41,41 @@ type FeedInfo struct {
 	Skipped   int    `json:"skipped"`   // 解析跳过的坏行数
 }
 
+// MinuteCount 一个自然分钟内的查询数。
+type MinuteCount struct {
+	Minute int64 `json:"minute"` // Unix 分钟
+	Count  int   `json:"count"`
+}
+
+// BatchStats 按完整事件统计。每拍返回增量，Seek 返回截至游标的累计值。
+type BatchStats struct {
+	Total       int            `json:"total"`
+	Success     int            `json:"success"`
+	Fail        int            `json:"fail"` // FAILED 和 TIMEOUT
+	Pending     int            `json:"pending"`
+	Cache       int            `json:"cache"`
+	AmountCents int64          `json:"amountCents"` // 成功金额，逐笔取整到分
+	Channels    map[string]int `json:"channels"`
+	Customers   map[string]int `json:"customers"` // 十进制 ID，避免前端丢失 uint64 精度
+	Minutes     []MinuteCount  `json:"minutes"`   // 时间升序
+}
+
 // State 回放状态（前端进度条/控件数据源）
 type State struct {
-	Playing     bool      `json:"playing"`
-	Speed       float64   `json:"speed"`
-	Loop        bool      `json:"loop"`
-	VirtualTime int64     `json:"virtualTime"`
-	Index       int       `json:"index"`
-	Total       int       `json:"total"`
-	Feed        *FeedInfo `json:"feed,omitempty"`
+	Playing     bool        `json:"playing"`
+	Speed       float64     `json:"speed"`
+	Loop        bool        `json:"loop"`
+	VirtualTime int64       `json:"virtualTime"`
+	Index       int         `json:"index"`
+	Total       int         `json:"total"`
+	Feed        *FeedInfo   `json:"feed,omitempty"`
+	Stats       *BatchStats `json:"stats,omitempty"` // 仅 Seek 返回
 }
 
 // TickPayload 推给前端的事件批量（100ms 一批；超量采样防洪水）
 type TickPayload struct {
-	Events      []LogEvent `json:"events"`
+	Stats       BatchStats `json:"stats"`  // 本拍全量增量，空拍为零
+	Events      []LogEvent `json:"events"` // 动画样本
 	VirtualTime int64      `json:"virtualTime"`
 	Index       int        `json:"index"`
 	Total       int        `json:"total"`
@@ -70,7 +92,7 @@ type FilePicker func(title string) (string, error)
 const EventTick = "logreplay:tick"
 
 const (
-	defaultSpeed = 300.0        // 默认 300 倍速（8 小时日志约 96 秒放完）
+	defaultSpeed = 300.0 // 默认 300 倍速（8 小时日志约 96 秒放完）
 	maxSpeed     = 10000.0
 	tickInterval = 100 * time.Millisecond
 	maxBatch     = 300 // 单批事件上限，超限均匀采样
@@ -201,7 +223,10 @@ func (s *Service) Seek(frac float64) State {
 	s.idx = sort.Search(len(s.events), func(i int) bool {
 		return float64(s.events[i].Time) > s.vtime
 	})
-	return s.stateLocked()
+	st := s.stateLocked()
+	stats := summarize(s.events[:s.idx])
+	st.Stats = &stats
+	return st
 }
 
 // GetState 当前回放状态。
@@ -211,7 +236,7 @@ func (s *Service) GetState() State {
 	return s.stateLocked()
 }
 
-// Snapshot 返回当前已加载事件的时间升序副本（前端拖动进度后按游标重算累计统计用）。
+// Snapshot 返回当前已加载事件的时间升序副本。
 func (s *Service) Snapshot() []LogEvent {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -261,6 +286,7 @@ func (s *Service) advance() *TickPayload {
 	batch := s.events[s.idx : s.idx+n]
 	s.idx += n
 	p := &TickPayload{
+		Stats:       summarize(batch),
 		Events:      sample(batch, maxBatch),
 		VirtualTime: int64(s.vtime),
 		Index:       s.idx,
@@ -327,7 +353,64 @@ func (s *Service) setFeed(events []LogEvent, skipped int, source string) {
 	}
 }
 
-// sample 批量超上限时均匀采样（保留首尾，防前端洪水）。
+// summarize 按时间升序汇总完整事件，相邻的同分钟记录合并到一个桶。
+func summarize(events []LogEvent) BatchStats {
+	stats := BatchStats{
+		Total:     len(events),
+		Channels:  make(map[string]int),
+		Customers: make(map[string]int),
+		Minutes:   []MinuteCount{},
+	}
+	for _, ev := range events {
+		switch ev.Status {
+		case "SUCCESS":
+			stats.Success++
+			stats.AmountCents += amountCents(ev.Amount)
+		case "FAILED", "TIMEOUT":
+			stats.Fail++
+		case "PENDING":
+			stats.Pending++
+		}
+
+		channel := ev.Channel
+		if ev.CacheHit {
+			stats.Cache++
+			channel = "__CACHE__"
+		} else if channel == "" {
+			channel = "__UNKNOWN__"
+		}
+		stats.Channels[channel]++
+		stats.Customers[strconv.FormatUint(ev.CustomerID, 10)]++
+
+		minute := int64(math.Floor(float64(ev.Time) / 60))
+		last := len(stats.Minutes) - 1
+		if last >= 0 && stats.Minutes[last].Minute == minute {
+			stats.Minutes[last].Count++
+		} else {
+			stats.Minutes = append(stats.Minutes, MinuteCount{Minute: minute, Count: 1})
+		}
+	}
+	return stats
+}
+
+// amountCents 按最短十进制表示逐笔四舍五入，避免 1.005 直接乘 100 后低于 100.5。
+func amountCents(amount float64) int64 {
+	whole, fraction, _ := strings.Cut(strconv.FormatFloat(math.Abs(amount), 'f', -1, 64), ".")
+	fraction += "000"
+	cents, err := strconv.ParseInt(whole+fraction[:2], 10, 64)
+	if err != nil {
+		return 0 // NaN、无穷大或单笔分值超出 int64 范围
+	}
+	if fraction[2] >= '5' {
+		cents++
+	}
+	if amount < 0 {
+		return -cents
+	}
+	return cents
+}
+
+// sample 批量超上限时均匀采样，限制动画事件数量。
 func sample(events []LogEvent, max int) []LogEvent {
 	if len(events) <= max {
 		return events
@@ -418,7 +501,7 @@ func (r *rawEvent) normalize() (LogEvent, bool) {
 	ev := LogEvent{
 		Time: t, QueryNo: r.QueryNo, Channel: strings.ToUpper(strings.TrimSpace(r.Channel)),
 		Product: r.Product, CacheHit: parseFlexBool(r.CacheHit) || strings.EqualFold(r.QueryType, "CACHE"),
-		Status: strings.ToUpper(strings.TrimSpace(r.Status)),
+		Status:       strings.ToUpper(strings.TrimSpace(r.Status)),
 		ResponseTime: r.ResponseTime, Amount: r.Amount, CustomerID: r.CustomerID,
 	}
 	if ev.Status == "" {
