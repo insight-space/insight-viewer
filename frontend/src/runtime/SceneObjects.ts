@@ -1,4 +1,6 @@
 import * as THREE from 'three'
+import { Connections, matrix } from './connections'
+import { ModelLabel } from './ModelLabel'
 import { FlowPipe } from './FlowPipe'
 import { FlowLine } from './FlowLine'
 import { FlowSurface } from './FlowSurface'
@@ -13,10 +15,10 @@ export function place(root: THREE.Object3D, { p, r, s }: SceneTransform): void {
   root.scale.set(...s)
 }
 
-function makeFlow(twin: SceneTwin): FlowPathBase<FlowPathData> {
-  if (twin.component === 'flowpipe' && twin.pipe) return new FlowPipe(twin.pipe)
-  if (twin.component === 'flowline' && twin.line) return new FlowLine(twin.line)
-  if (twin.component === 'flowsurface' && twin.surface) return new FlowSurface(twin.surface)
+function makeFlow(twin: SceneTwin, points?: FlowPathData['points']): FlowPathBase<FlowPathData> {
+  if (twin.component === 'flowpipe' && twin.pipe) return new FlowPipe(points ? { ...twin.pipe, points } : twin.pipe)
+  if (twin.component === 'flowline' && twin.line) return new FlowLine(points ? { ...twin.line, points } : twin.line)
+  if (twin.component === 'flowsurface' && twin.surface) return new FlowSurface(points ? { ...twin.surface, points } : twin.surface)
   throw Error('组件或路径无效 ' + twin.component)
 }
 
@@ -33,6 +35,8 @@ export class SceneObjects {
   private hidden = new Set<string>()
   private models: ModelPool
   private epoch = 0
+  private labels = new Map<string, ModelLabel>()
+  connections?: Connections
 
   constructor(private scene: THREE.Scene, read: (id: string) => Promise<THREE.Object3D>) {
     this.models = new ModelPool(read)
@@ -40,6 +44,7 @@ export class SceneObjects {
 
   async load(doc: SceneDoc, progress?: (loaded: number, total: number) => void): Promise<string[] | null> {
     this.clear()
+    this.connections = new Connections(doc)
     const epoch = this.epoch
     const revisions = new Map(doc.assets?.map(a => [a.id, a.revision]))
     const twins = doc.twins ?? []
@@ -63,11 +68,14 @@ export class SceneObjects {
     this.remove(id)
     if (twin.component !== 'model') {
       try {
-        const flow = makeFlow(twin)
+        const link = (twin.start || twin.end) && this.connections
+        const flow = makeFlow(twin, link ? link.points(twin) : undefined)
         this.flows.set(id, flow)
         this.attach(twin, flow.root)
+        if (flow.orthogonal) flow.sync()
         return true
       } catch (e) {
+        this.remove(id)
         throw Error('对象 ' + id + ' 创建失败：' + e)
       }
     }
@@ -111,6 +119,52 @@ export class SceneObjects {
     this.scene.add(root)
     this.entries.set(twin.id, root)
     this.owners.set(root, twin.id)
+    if (twin.component === 'model') this.syncLabel(twin.id)
+  }
+
+  // 文档命令完成后更新索引。撤销重做可能会替换整个文档。
+  syncConnections(doc: SceneDoc) {
+    this.connections = new Connections(doc)
+    for (const t of doc.twins) if (t.label || this.labels.has(t.id)) this.syncLabel(t.id)
+  }
+
+  private syncLabel(id: string, preview?: THREE.Matrix4) {
+    const model = this.entries.get(id)
+    const label = this.connections?.twin(id)?.label
+    let current = this.labels.get(id)
+    if (current && current.text !== label?.text) {
+      current.dispose()
+      this.labels.delete(id)
+      current = undefined
+    }
+    if (!label || !model || !this.connections) return
+    const { model: twin, position } = this.connections.anchor({ twinId: id, anchorId: label.anchorId })
+    if (!current) {
+      current = new ModelLabel(id, label.text)
+      this.labels.set(id, current)
+      this.scene.add(current.root)
+    }
+    current.root.visible = model.visible
+    current.place(position, preview ?? matrix(twin.transform), label.offset)
+  }
+
+  private syncPath(t: SceneTwin, moving?: THREE.Object3D) {
+    const flow = this.flows.get(t.id)
+    const data = t.pipe ?? t.line ?? t.surface
+    if (!flow || !data) return
+    if ((t.start || t.end) && this.connections) {
+      flow.sync({ ...data, points: this.connections.points(t, moving) })
+    } else if (data.orthogonal) flow.sync(data)
+  }
+
+  previewConnections(id: string) {
+    const moving = this.entries.get(id)
+    if (!moving || !this.connections) return
+    moving.updateMatrix()
+    this.syncLabel(id, moving.matrix)
+    for (const t of this.connections.doc.twins) {
+      if (t.id === id || t.start?.twinId === id || t.end?.twinId === id) this.syncPath(t, moving)
+    }
   }
 
   owner(hit: THREE.Object3D): string | null {
@@ -127,6 +181,8 @@ export class SceneObjects {
     if (visible) this.hidden.delete(id)
     else this.hidden.add(id)
     if (root) root.visible = visible
+    const label = this.labels.get(id)
+    if (label) label.root.visible = visible
   }
 
   bounds(): THREE.Box3 {
@@ -143,6 +199,8 @@ export class SceneObjects {
       this.entries.delete(id)
       this.owners.delete(obj)
     }
+    this.labels.get(id)?.dispose()
+    this.labels.delete(id)
     this.flows.get(id)?.dispose()
     this.flows.delete(id)
     this.refs.get(id)?.release()
@@ -151,6 +209,7 @@ export class SceneObjects {
 
   clear(): void {
     this.epoch++
+    this.connections = undefined
     for (const id of this.refs.keys()) this.remove(id)
     for (const id of this.flows.keys()) this.remove(id)
   }

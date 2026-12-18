@@ -1,8 +1,9 @@
 import * as THREE from 'three'
+import { OrthogonalPath } from './OrthogonalPath'
 import { FlowPathBase } from './FlowPath'
 import type { FlowPipeData } from './types'
 
-/** 流动管道：CatmullRom 路径 → 双层管体（实体外观管 + 半透明流纹管），每帧滚动纹理。 */
+/** 流动管道：路径 → 双层管体（实体外观管 + 半透明流纹管），每帧滚动纹理。 */
 export class FlowPipe extends FlowPathBase<FlowPipeData> {
   private baseMat: THREE.MeshStandardMaterial
   private flowMat: THREE.MeshBasicMaterial
@@ -33,11 +34,17 @@ export class FlowPipe extends FlowPathBase<FlowPipeData> {
       m.geometry.dispose()
     }
     this.meshes.length = 0
-    const len = this.curve.getLength()
-    const segs = Math.max(64, Math.ceil(len * 16))
+    const curve = this.curve
+    const segs = curve instanceof OrthogonalPath ? curve.segments : Math.max(64, Math.ceil(curve.getLength() * 16))
+    if (!segs) return
     const r = this.data.radius
     const base = new THREE.Mesh(new THREE.TubeGeometry(this.curve, segs, r, 16, false), this.baseMat)
     const flow = new THREE.Mesh(new THREE.TubeGeometry(this.curve, segs, r * 1.02, 16, false), this.flowMat)
+    if (curve instanceof OrthogonalPath) {
+      const uv = flow.geometry.getAttribute('uv')
+      const stride = flow.geometry.parameters.radialSegments + 1
+      for (let i = 0; i < uv.count; i++) uv.setX(i, curve.fraction(Math.floor(i / stride)))
+    }
     flow.renderOrder = 1
     this.meshes.push(base, flow)
     this.root.add(base, flow)

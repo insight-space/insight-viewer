@@ -9,6 +9,7 @@ export interface SceneTransform {
 
 // 路径流动组件公共参数（管道/线/面的路径与动画字段）
 export interface FlowPathData {
+  orthogonal?: boolean // 在世界坐标中沿轴连接固定折点
   points: Vec3[] // 路径折点（局部坐标，米），至少 2 个
   speed: number // 流速（米/秒，负值反向）
   color: string // 流纹颜色 #rrggbb
@@ -74,6 +75,7 @@ export interface SceneTwin {
   name: string
   assetId?: string // 模型实例指向 assets 中的固定修订
   transform: SceneTransform
+  label?: { anchorId: string; text: string; offset: Vec3 } // 引线偏移为世界坐标（米）
   start?: AnchorRef
   end?: AnchorRef
   pipe?: FlowPipeData

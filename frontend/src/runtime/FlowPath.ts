@@ -1,10 +1,12 @@
 import * as THREE from 'three'
+import { OrthogonalPath } from './OrthogonalPath'
 import type { FlowPathData, Vec3 } from './types'
 
 export abstract class FlowPathBase<D extends FlowPathData> {
   readonly root = new THREE.Group()
   protected data: D
-  protected curve!: THREE.CatmullRomCurve3
+  protected curve!: THREE.CatmullRomCurve3 | OrthogonalPath
+  private frame = new THREE.Matrix4()
   protected canvas = document.createElement('canvas')
   protected flowTex: THREE.CanvasTexture
   protected meshes: THREE.Mesh[] = []
@@ -46,13 +48,15 @@ export abstract class FlowPathBase<D extends FlowPathData> {
     this.rebuild()
   }
 
-  sync(data: D): void {
+  sync(data: D = this.data): void {
     const prev = this.data
     if (data.color !== prev.color) {
       this.paint(data.color)
       this.flowTex.needsUpdate = true
     }
-    const changed = this.size(data) !== this.size(prev) || data.points.length !== prev.points.length ||
+    this.root.updateMatrix()
+    const changed = data.orthogonal !== prev.orthogonal || (data.orthogonal && !this.frame.equals(this.root.matrix)) ||
+      this.size(data) !== this.size(prev) || data.points.length !== prev.points.length ||
       data.points.some((p, i) => p.some((v, j) => v !== prev.points[i][j]))
     this.data = { ...data, points: prev.points }
     if (changed) this.setPoints(data.points)
@@ -68,7 +72,14 @@ export abstract class FlowPathBase<D extends FlowPathData> {
     this.flowTex.dispose()
   }
 
-  protected makeCurve(): THREE.CatmullRomCurve3 {
+  get orthogonal() { return !!this.data.orthogonal }
+
+  protected makeCurve() {
+    if (this.data.orthogonal) {
+      this.root.updateMatrix()
+      this.frame.copy(this.root.matrix)
+      return new OrthogonalPath(this.data.points, this.frame, this.size(this.data))
+    }
     const pts = this.data.points.map(p => new THREE.Vector3(p[0], p[1], p[2]))
     return new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.5)
   }
@@ -109,8 +120,8 @@ export abstract class FlowRibbonBase<D extends FlowPathData & { width: number }>
       m.geometry.dispose()
     }
     this.meshes.length = 0
-    const len = this.curve.getLength()
-    const segs = Math.max(64, Math.ceil(len * 16))
+    const segs = this.curve instanceof OrthogonalPath ? this.curve.segments : Math.max(64, Math.ceil(this.curve.getLength() * 16))
+    if (!segs) return
     const mesh = new THREE.Mesh(buildRibbonGeometry(this.curve, this.data.width, segs), this.mat)
     mesh.renderOrder = 1
     this.meshes.push(mesh)
@@ -130,7 +141,7 @@ export abstract class FlowRibbonBase<D extends FlowPathData & { width: number }>
 
 /** 沿曲线的水平平带几何：弧长均匀采样，UV u 沿长度、v 跨宽度 */
 export function buildRibbonGeometry(
-  curve: THREE.CatmullRomCurve3,
+  curve: THREE.CatmullRomCurve3 | OrthogonalPath,
   width: number,
   segs: number
 ): THREE.BufferGeometry {
@@ -150,7 +161,8 @@ export function buildRibbonGeometry(
     side.normalize().multiplyScalar(width / 2)
     pos.push(p.x + side.x, p.y + side.y, p.z + side.z)
     pos.push(p.x - side.x, p.y - side.y, p.z - side.z)
-    uv.push(t, 0, t, 1)
+    const u = curve instanceof OrthogonalPath ? curve.fraction(i) : t
+    uv.push(u, 0, u, 1)
   }
   for (let i = 0; i < segs; i++) {
     const a = i * 2
