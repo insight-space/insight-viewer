@@ -1,5 +1,5 @@
 // Package scene 提供场景读取服务（只读 {dataRoot}/scenes/，由 studio 编辑落盘）。
-// 每场景一个目录：meta.json（元数据）与 scene.json（SceneDoc v1.0）。
+// 每场景一个目录，meta.json（元数据）与 scene.json（SceneDoc）分开落盘。
 package scene
 
 import (
@@ -73,22 +73,61 @@ type TwinBinding struct {
 // SceneTwin 场景孪生体（assetId 指向共享资产库模型 id，流动组件无资产）
 type SceneTwin struct {
 	ID        string           `json:"id"`
-	Type      string           `json:"type"` // 模板 id、llm 或 flowpipe/flowline/flowsurface
+	Component string           `json:"component,omitempty"` // 1.1 渲染组件，不随模板名改变
+	Type      string           `json:"type"`                // 模板 id、llm 或 flowpipe/flowline/flowsurface
 	Name      string           `json:"name"`
-	AssetID   string           `json:"assetId"`
-	Asset     string           `json:"asset"`
+	AssetID   string           `json:"assetId,omitempty"`
+	Asset     string           `json:"asset,omitempty"` // 仅兼容 1.0
+	Start     *AnchorRef       `json:"start,omitempty"`
+	End       *AnchorRef       `json:"end,omitempty"`
 	Transform SceneTransform   `json:"transform"`
-	Pipe      *FlowPipeData    `json:"pipe,omitempty"`    // 流动管道数据，仅 type=flowpipe
-	Line      *FlowLineData    `json:"line,omitempty"`    // 流动线数据，仅 type=flowline
-	Surface   *FlowSurfaceData `json:"surface,omitempty"` // 流动面数据，仅 type=flowsurface
-	Bindings  []TwinBinding   `json:"bindings,omitempty"` // 数据绑定（引用 insight-data/dataspecs 规范）
+	Pipe      *FlowPipeData    `json:"pipe,omitempty"`     // 流动管道数据，仅 type=flowpipe
+	Line      *FlowLineData    `json:"line,omitempty"`     // 流动线数据，仅 type=flowline
+	Surface   *FlowSurfaceData `json:"surface,omitempty"`  // 流动面数据，仅 type=flowsurface
+	Bindings  []TwinBinding    `json:"bindings,omitempty"` // 数据绑定（引用 insight-data/dataspecs 规范）
 }
 
-// SceneDoc 场景文档（version 固定 "1.0"）
+// SceneDoc 1.1 在场景内声明所引用的资产和数据规范修订。1.0 不含这些字段。
 type SceneDoc struct {
-	Version string      `json:"version"`
-	Project string      `json:"project"`
-	Twins   []SceneTwin `json:"twins"`
+	Version  string       `json:"version"`
+	Project  string       `json:"project"`
+	Revision int          `json:"revision,omitempty"`
+	Unit     string       `json:"unit,omitempty"`
+	Camera   *Camera      `json:"camera,omitempty"`
+	Assets   []SceneAsset `json:"assets,omitempty"`
+	Specs    []SceneSpec  `json:"specs,omitempty"`
+	Twins    []SceneTwin  `json:"twins"`
+}
+
+type Camera struct {
+	Position *Vec3   `json:"position"`
+	Target   *Vec3   `json:"target"`
+	FOV      float64 `json:"fov"` // 垂直视场角（度）
+}
+
+type SceneAsset struct {
+	ID       string   `json:"id"`
+	Revision int      `json:"revision"`
+	Anchors  []Anchor `json:"anchors,omitempty"`
+}
+
+// Anchor 模型局部坐标系中的点（米）与朝向。
+type Anchor struct {
+	ID        string `json:"id"`
+	Position  *Vec3  `json:"position"` // 必填，区分缺失和局部原点
+	Direction Vec3   `json:"direction"`
+}
+
+// AnchorRef 先定位实例，再在实例引用的资产上寻找锚点。
+type AnchorRef struct {
+	TwinID   string `json:"twinId"`
+	AnchorID string `json:"anchorId"`
+}
+
+type SceneSpec struct {
+	ID       string   `json:"id"`
+	Revision int      `json:"revision"`
+	Fields   []string `json:"fields"`
 }
 
 // SceneMeta 场景元数据（列表项）
@@ -186,11 +225,13 @@ func (s *Service) Get(id string) (SceneDetail, error) {
 	} else if json.Unmarshal(b, &meta) != nil {
 		return SceneDetail{}, fmt.Errorf("场景元数据解析失败: %s", id)
 	}
-	var doc SceneDoc
-	if b, err := os.ReadFile(filepath.Join(dir, "scene.json")); err != nil {
+	b, err := os.ReadFile(filepath.Join(dir, "scene.json"))
+	if err != nil {
 		return SceneDetail{}, fmt.Errorf("场景文档缺失: %s", id)
-	} else if json.Unmarshal(b, &doc) != nil {
-		return SceneDetail{}, fmt.Errorf("场景文档解析失败: %s", id)
+	}
+	doc, err := Parse(b)
+	if err != nil {
+		return SceneDetail{}, fmt.Errorf("场景 %s: %w", id, err)
 	}
 	return SceneDetail{Meta: toMeta(meta), Doc: doc}, nil
 }

@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
+
+	"insight/viewer/internal/scene"
 )
 
 const Ext = ".iscene"
@@ -84,33 +86,18 @@ type assetRef struct {
 
 // 按首次引用去重，保留对象信息供导出和导入报错。流动组件由前端构造。
 func sceneAssets(data []byte) ([]assetRef, error) {
-	var doc *struct {
-		Twins []struct{ ID, Name, Type, Asset, AssetID string }
-	}
-	if err := json.Unmarshal(data, &doc); err != nil {
-		return nil, fmt.Errorf("解析 scene.json: %w", err)
-	}
-	if doc == nil {
-		return nil, errors.New("scene.json 不能为空")
+	doc, err := scene.Parse(data)
+	if err != nil {
+		return nil, err
 	}
 	seen := map[string]string{}
 	var refs []assetRef
 	for _, t := range doc.Twins {
-		if t.AssetID == "" && t.Asset == "" {
-			switch t.Type {
-			case "flowline", "flowpipe", "flowsurface":
-				continue
-			}
+		id := t.ModelID()
+		if id == "" {
+			continue
 		}
 		twin := strings.TrimSpace(t.ID + " " + t.Name)
-		id := t.AssetID
-		if id == "" {
-			id = t.Asset
-		}
-		// 旧 Studio 的 asset 也可能是 "<assetId>/model.glb"，只使用已校验的 ID 定位目录。
-		if t.Asset != "" && t.Asset != id && t.Asset != id+"/model.glb" {
-			return nil, fmt.Errorf("对象 %s 的资产引用不一致: %q 和 %q", twin, id, t.Asset)
-		}
 		if !validID(id) {
 			return nil, fmt.Errorf("对象 %s 的资产 ID 缺失或非法: %q", twin, id)
 		}
