@@ -289,9 +289,9 @@ function accumulate(stats: BatchStats): void {
   kpi.value.amountCents += stats.amountCents
   kpi.value.fail += stats.fail
   kpi.value.pending += stats.pending
-  mergeCounts(channelCount, stats.channels)
-  mergeCounts(customerStat, stats.customers)
-  for (const { minute, count } of stats.minutes) {
+  mergeCounts(channelCount, stats.channels ?? {})
+  mergeCounts(customerStat, stats.customers ?? {})
+  for (const { minute, count } of stats.minutes ?? []) {
     const last = qpmBuckets[qpmBuckets.length - 1]
     if (last && last[0] === minute) last[1] += count
     else qpmBuckets.push([minute, count])

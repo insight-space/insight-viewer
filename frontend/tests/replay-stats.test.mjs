@@ -190,6 +190,16 @@ test('连续拖动只应用最后的时间，切场景使未返回的跳转和�
   })
 })
 
+test('可空的分组统计不影响查询总量和前一批图表', async () => {
+  const batch = burst(1)
+  Object.assign(batch.stats, { channels: null, customers: null, minutes: null })
+  const { text, charts } = await replay([burst(2), batch])
+  assert.match(text, /总查询 3 /)
+  assert.deepEqual(charts.pieRef.data, [{ name: '迅风', value: 2 }])
+  assert.deepEqual(charts.custRef.data, [2])
+  assert.deepEqual(charts.trendRef.data, [2])
+})
+
 test('切换场景时不把卸载回执当作回放状态，保留倍速和循环设置', async () => {
   api.unload = () => ({})
   api.get = () => { throw new Error('新场景未就绪') }
