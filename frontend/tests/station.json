@@ -1,0 +1,128 @@
+{
+  "version": "1.1",
+  "project": "泵站渲染对照",
+  "revision": 1,
+  "unit": "m",
+  "camera": {
+    "position": [7, 6, 9],
+    "target": [0, 1, 0],
+    "fov": 42
+  },
+  "assets": [
+    {
+      "id": "sample",
+      "revision": 3,
+      "anchors": [
+        {
+          "id": "outlet",
+          "position": [0, 1, 0],
+          "direction": [0, 1, 0]
+        }
+      ]
+    }
+  ],
+  "twins": [
+    {
+      "id": "p1",
+      "component": "model",
+      "type": "pump",
+      "name": "p1",
+      "assetId": "sample",
+      "transform": {
+        "p": [-2, 0, 1],
+        "r": [0, 90, 0],
+        "s": [1.2, 1.5, 1]
+      }
+    },
+    {
+      "id": "p2",
+      "component": "model",
+      "type": "pump",
+      "name": "p2",
+      "assetId": "sample",
+      "transform": {
+        "p": [2, 0, -1],
+        "r": [0, 180, 0],
+        "s": [1, 1, 1]
+      }
+    },
+    {
+      "id": "pipe",
+      "name": "pipe",
+      "component": "flowpipe",
+      "type": "flowpipe",
+      "transform": {
+        "p": [0, 0, 0],
+        "r": [0, 0, 0],
+        "s": [1, 1, 1]
+      },
+      "pipe": {
+        "points": [
+          [-2, 1.5, 1],
+          [-2, 2.5, 1],
+          [2, 2.5, -1],
+          [2, 1, -1]
+        ],
+        "period": 1,
+        "speed": 1,
+        "beginPercent": 0.125,
+        "radius": 0.13,
+        "color": "#2ee27a"
+      },
+      "start": {
+        "twinId": "p1",
+        "anchorId": "outlet"
+      },
+      "end": {
+        "twinId": "p2",
+        "anchorId": "outlet"
+      }
+    },
+    {
+      "id": "line",
+      "name": "line",
+      "component": "flowline",
+      "type": "flowline",
+      "transform": {
+        "p": [0, 0, 0],
+        "r": [0, 0, 0],
+        "s": [1, 1, 1]
+      },
+      "line": {
+        "points": [
+          [-3, 0.1, 2],
+          [0, 0.1, 2.5],
+          [3, 0.1, 2]
+        ],
+        "period": 1,
+        "speed": 1,
+        "beginPercent": 0.125,
+        "width": 0.4,
+        "color": "#ffd34d"
+      }
+    },
+    {
+      "id": "surface",
+      "name": "surface",
+      "component": "flowsurface",
+      "type": "flowsurface",
+      "transform": {
+        "p": [0, 0, 0],
+        "r": [0, 0, 0],
+        "s": [1, 1, 1]
+      },
+      "surface": {
+        "points": [
+          [-3, 0.1, -2],
+          [0, 0.1, -2.5],
+          [3, 0.1, -2]
+        ],
+        "period": 1,
+        "speed": 1,
+        "beginPercent": 0.125,
+        "width": 1.1,
+        "color": "#38bdf8"
+      }
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { PacketEvent } from '../viewer/PacketLayer'
+import type { PacketEvent } from '../runtime/PacketLayer'
 
 const props = defineProps<{ events: PacketEvent[] }>()
 

@@ -23,6 +23,10 @@ export class FlowPipe extends FlowPathBase<FlowPipeData> {
     this.init()
   }
 
+  protected size(data: FlowPipeData): number {
+    return data.radius
+  }
+
   protected rebuild(): void {
     for (const m of this.meshes) {
       this.root.remove(m)

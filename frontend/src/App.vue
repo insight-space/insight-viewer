@@ -8,8 +8,8 @@ import * as LogReplay from '../bindings/insight/viewer/internal/logreplay/servic
 import { ToggleFullscreen } from '../bindings/insight/viewer/windowservice'
 import type { SceneMeta } from '../bindings/insight/viewer/internal/scene/models'
 import type { BatchStats, FeedInfo, State } from '../bindings/insight/viewer/internal/logreplay/models'
-import type { SceneTwin } from './viewer/types'
-import type { PacketEvent } from './viewer/PacketLayer'
+import type { SceneDoc, SceneTwin } from './runtime/types'
+import type { PacketEvent } from './runtime/PacketLayer'
 import { Viewer3D } from './viewer/Viewer3D'
 import ChartPanel from './components/ChartPanel.vue'
 import KpiCards from './components/KpiCards.vue'
@@ -39,6 +39,8 @@ const sceneList = ref<SceneMeta[]>([])
 const sceneId = ref('')
 const sceneName = ref('场景加载中…')
 const sceneError = ref('')
+const renderError = ref('')
+let savedCamera: SceneDoc['camera']
 const selectedName = ref('')
 
 // ---------- 回放状态与统计 ----------
@@ -90,10 +92,7 @@ async function importScene(): Promise<void> {
 
 // ---------- 场景加载 ----------
 onMounted(async () => {
-  viewer = new Viewer3D(el3d.value!, {
-    onSelect: onViewerSelect,
-    onError: msg => (sceneError.value = msg)
-  })
+  viewer = new Viewer3D(el3d.value!, { onSelect: onViewerSelect })
   // Go 每 100ms 推送本拍全量统计和有限的可视化样本。
   offTick = Events.On('logreplay:tick', ev => {
     void runReplay(() => onBatch(ev.data as TickPayload), true)
@@ -121,6 +120,11 @@ onBeforeUnmount(() => {
 /** 切换场景：重载 twins 并停掉当前回放 */
 async function switchScene(id: string): Promise<void> {
   const epoch = ++sceneEpoch
+  viewer?.clearScene()
+  savedCamera = undefined
+  renderError.value = sceneError.value = selectedName.value = ''
+  channelTwin.clear()
+  nameTwin.clear()
   feedInfo.value = null
   cursorIndex = cursorTime = 0
   playing.value = done.value = false
@@ -136,20 +140,19 @@ async function switchScene(id: string): Promise<void> {
     if (epoch !== sceneEpoch) return
     localStorage.setItem(SCENE_KEY, id)
     sceneName.value = detail.doc.project || detail.meta.name
-    const twins = (detail.doc.twins ?? []) as SceneTwin[]
-    channelTwin.clear()
-    nameTwin.clear()
+    const doc = detail.doc as unknown as SceneDoc
+    const twins = doc.twins ?? []
+    savedCamera = doc.camera
     registerTwinNames(twins)
     for (const t of twins) {
       for (const [code, name] of Object.entries(CHANNEL_NAMES)) {
         if (t.name.includes(name)) channelTwin.set(code, t.id)
       }
     }
-    await viewer!.loadScene(twins)
+    const errors = await viewer!.loadScene(doc)
     if (epoch !== sceneEpoch) return
-    viewer!.fitAll()
+    renderError.value = errors.join('；')
     if (!chartFlushTimer) initCharts()
-    sceneError.value = ''
   } catch (e) {
     if (epoch === sceneEpoch) sceneError.value = '场景加载失败：' + (e as Error).message
   }
@@ -523,6 +526,11 @@ function toggleFullscreen(): void {
       </aside>
       <section class="center">
         <div ref="el3d" class="canvas-host"></div>
+        <div class="views">
+          <button class="fs import-btn" @click="viewer?.restoreCamera(savedCamera)">场景镜头</button>
+          <button class="fs import-btn" @click="viewer?.restoreCamera('iso')">全景</button>
+        </div>
+        <div v-if="renderError" class="render-error" role="alert">{{ renderError }}</div>
         <div v-if="!feedInfo" class="empty-hint">点击下方「打开日志」选择查询日志开始回放，或试试「演示数据」</div>
       </section>
       <aside class="col right">
@@ -620,8 +628,15 @@ html, body, #app { height: 100%; margin: 0; }
 .right { width: 320px; flex: none; }
 .center { flex: 1; position: relative; min-width: 0; border-radius: 6px; border: 1px solid rgba(53, 208, 255, 0.18); overflow: hidden; }
 .canvas-host { width: 100%; height: 100%; }
+.views { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; }
+.views button { background: #0b1220cc; }
+.render-error {
+  position: absolute; top: 50px; left: 10px; right: 10px; max-height: 30%; overflow: auto;
+  background: #2e1622ef; border-left: 3px solid #ff5a6e; color: #ffc6ce; font-size: 13px;
+  padding: 8px 12px; overflow-wrap: anywhere;
+}
 .empty-hint {
-  position: absolute; inset: 0;
+  position: absolute; bottom: 8px; left: 8px; right: 8px;
   display: flex; align-items: center; justify-content: center;
   font-size: 16px; letter-spacing: 2px;
   pointer-events: none;

@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 
-/** 回放事件（与 studio internal/logreplay.LogEvent 字段一致） */
+/** 回放事件（与 internal/logreplay.LogEvent 字段一致） */
 export interface PacketEvent {
   time: number
   queryNo: string
@@ -14,7 +14,7 @@ export interface PacketEvent {
 }
 
 /**
- * 日志回放脉冲层（自 studio 移植）：一条查询事件 = 一个发光数据包沿流水线运动。
+ * 日志回放脉冲层：一条查询事件 = 一个发光数据包沿流水线运动。
  * 路由锚点绑定「云港·数据工厂」场景布局（docs/数据工厂可视化场景设计.md §4）。
  */
 
@@ -200,6 +200,7 @@ export class PacketLayer {
     this.pool.length = 0
     this.tex.dispose()
     this.root.clear()
+    this.root.removeFromParent()
   }
 }
 

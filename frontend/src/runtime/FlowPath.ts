@@ -1,18 +1,5 @@
 import * as THREE from 'three'
-import type { Vec3 } from './types'
-
-/**
- * 路径流动组件基类（自 studio/frontend/src/editor/FlowPath.ts 移植，去掉折点编辑能力）：
- * CatmullRom 路径 + Canvas 程序化纹理滚动动画；流动管道/流动线共用。
- */
-export interface FlowPathData {
-  points: Vec3[]
-  speed: number
-  color: string
-  period: number
-  autoreverse?: boolean
-  beginPercent?: number
-}
+import type { FlowPathData, Vec3 } from './types'
 
 export abstract class FlowPathBase<D extends FlowPathData> {
   readonly root = new THREE.Group()
@@ -39,14 +26,38 @@ export abstract class FlowPathBase<D extends FlowPathData> {
   protected init(): void {
     this.curve = this.makeCurve()
     this.rebuild()
+    this.update(0)
   }
 
   update(dt: number): void {
-    if (!this.data.speed || this.data.period <= 0 || dt <= 0) return
-    this.raw += (this.data.speed / this.data.period) * dt
+    if (this.data.period > 0 && dt > 0) this.raw += (this.data.speed / this.data.period) * dt
     const m = ((this.raw % 2) + 2) % 2
     const phase = this.data.autoreverse ? (m <= 1 ? m : 2 - m) : m % 1
     this.flowTex.offset.x = -(this.data.beginPercent ?? 0) - phase
+  }
+
+  getPoints(): Vec3[] {
+    return this.data.points.map(p => [...p] as Vec3)
+  }
+
+  setPoints(points: Vec3[]): void {
+    this.data.points = points.map(p => [...p] as Vec3)
+    this.curve = this.makeCurve()
+    this.rebuild()
+  }
+
+  sync(data: D): void {
+    const prev = this.data
+    if (data.color !== prev.color) {
+      this.paint(data.color)
+      this.flowTex.needsUpdate = true
+    }
+    const changed = this.size(data) !== this.size(prev) || data.points.length !== prev.points.length ||
+      data.points.some((p, i) => p.some((v, j) => v !== prev.points[i][j]))
+    this.data = { ...data, points: prev.points }
+    if (changed) this.setPoints(data.points)
+    else this.applyRepeat()
+    this.update(0)
   }
 
   dispose(): void {
@@ -62,6 +73,7 @@ export abstract class FlowPathBase<D extends FlowPathData> {
     return new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.5)
   }
 
+  protected abstract size(data: D): number
   protected abstract rebuild(): void
   protected abstract applyRepeat(): void
   protected abstract paint(hex: string): void
@@ -69,7 +81,7 @@ export abstract class FlowPathBase<D extends FlowPathData> {
 }
 
 /**
- * 平带流动基类（流动线）：沿路径的水平平带 + 滚动纹理，加色发光风。
+ * 平带流动基类（流动线、流动面）：沿路径的水平平带 + 滚动纹理，加色发光风。
  */
 export abstract class FlowRibbonBase<D extends FlowPathData & { width: number }> extends FlowPathBase<D> {
   protected mat: THREE.MeshBasicMaterial
@@ -85,6 +97,10 @@ export abstract class FlowRibbonBase<D extends FlowPathData & { width: number }>
       side: THREE.DoubleSide
     })
     this.init()
+  }
+
+  protected size(data: D): number {
+    return data.width
   }
 
   protected rebuild(): void {

@@ -45,6 +45,7 @@ async function replay(batches, actions) {
       app.viewer = {
         feedPackets: events => samples.push(events.length),
         clearPackets: () => { samples.length = 0 },
+        clearScene() {},
         setPacketsPaused: paused => { app.viewer.paused = paused }
       }
       for (const ref of ['pieRef', 'gaugeRef', 'trendRef', 'custRef']) {
@@ -223,4 +224,27 @@ test('高倍循环首拍晚于暂停快照时，即使游标相同也清除旧�
     assert.equal(app.tickerEvents.value.length, 0)
   })
   assert.deepEqual(samples, [])
+})
+
+test('完整工程镜头传入渲染器，缺件提示在加载结束后仍可见，下次打开清空', async () => {
+  const doc = { version: '1.1', project: '泵站', unit: 'm', revision: 1, twins: [], camera: { position: [7,6,9], target: [0,1,0], fov: 42 } }
+  api.unload = () => ({})
+  api.get = () => ({ doc, meta: { name: '泵站' } })
+  globalThis.localStorage = { setItem() {} }
+  await replay([], async app => {
+    app.chartFlushTimer = 1
+    let input, clears = 0
+    app.viewer.clearScene = () => clears++
+    app.viewer.loadScene = async received => {
+      input = received
+      return ['对象 p1 缺件', '对象 p2 缺件']
+    }
+    await app.switchScene('station')
+    assert.deepEqual(input, doc)
+    assert.match(app.renderError.value, /p1.*p2/)
+    app.viewer.loadScene = async () => []
+    await app.switchScene('next')
+    assert.equal(app.renderError.value, '')
+    assert.equal(clears, 2)
+  })
 })
