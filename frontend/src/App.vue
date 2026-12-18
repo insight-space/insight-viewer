@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { computed, ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import * as echarts from 'echarts'
 import { Events } from '@wailsio/runtime'
 import * as SceneService from '../bindings/insight/viewer/internal/scene/service'
@@ -7,7 +7,8 @@ import * as ImportSceneService from '../bindings/insight/viewer/importsceneservi
 import * as LogReplay from '../bindings/insight/viewer/internal/logreplay/service'
 import { ToggleFullscreen } from '../bindings/insight/viewer/windowservice'
 import type { SceneMeta } from '../bindings/insight/viewer/internal/scene/models'
-import type { BatchStats, FeedInfo, State } from '../bindings/insight/viewer/internal/logreplay/models'
+import { clockText, isQuery, recordText, sourceDetails } from './replay'
+import type { BatchStats, FeedInfo, SpecChoice, State } from '../bindings/insight/viewer/internal/logreplay/models'
 import type { SceneDoc, SceneTwin } from './runtime/types'
 import type { PacketEvent } from './runtime/PacketLayer'
 import { Viewer3D } from './viewer/Viewer3D'
@@ -45,6 +46,14 @@ const selectedName = ref('')
 
 // ---------- 回放状态与统计 ----------
 const feedInfo = ref<FeedInfo | null>(null)
+const specChoices = ref<SpecChoice[]>([])
+const specId = ref('')
+const queryFeed = computed(() => isQuery(feedInfo.value))
+const record = ref('')
+const durationMs = computed(() => {
+  const feed = feedInfo.value
+  return feed ? (feed.endTimeMs ?? feed.endTime * 1000) - (feed.startTimeMs ?? feed.startTime * 1000) : 0
+})
 const playing = ref(false)
 const done = ref(false)
 const loop = ref(false)
@@ -97,17 +106,26 @@ onMounted(async () => {
   offTick = Events.On('logreplay:tick', ev => {
     void runReplay(() => onBatch(ev.data as TickPayload), true)
   })
+  await loadInitialScene()
+})
+
+async function loadInitialScene(): Promise<void> {
   try {
     const list = (await SceneService.List()) ?? []
     sceneList.value = list
-    if (!list.length) throw new Error('暂无场景，请导入 .iscene 展示包')
+    if (!list.length) {
+      specChoices.value = await LogReplay.ReplaySpecs() ?? []
+      sceneError.value = '暂无场景，请导入 .iscene 展示包'
+      if (!chartFlushTimer) initCharts()
+      return
+    }
     const saved = localStorage.getItem(SCENE_KEY) ?? ''
     sceneId.value = list.some(s => s.id === saved) ? saved : list[0].id
     await switchScene(sceneId.value)
   } catch (e) {
     sceneError.value = '场景加载失败：' + (e as Error).message
   }
-})
+}
 
 onBeforeUnmount(() => {
   offTick?.()
@@ -126,6 +144,8 @@ async function switchScene(id: string): Promise<void> {
   channelTwin.clear()
   nameTwin.clear()
   feedInfo.value = null
+  specId.value = record.value = ''
+  specChoices.value = []
   cursorIndex = cursorTime = 0
   playing.value = done.value = false
   progress.value = 0
@@ -141,6 +161,11 @@ async function switchScene(id: string): Promise<void> {
     localStorage.setItem(SCENE_KEY, id)
     sceneName.value = detail.doc.project || detail.meta.name
     const doc = detail.doc as unknown as SceneDoc
+    const choices = await LogReplay.ReplaySpecs()
+    if (epoch !== sceneEpoch) return
+    specChoices.value = choices ?? []
+    const matches = specChoices.value.filter(c => doc.specs?.some(s => s.id === c.id))
+    if (matches.length === 1) specId.value = matches[0].id
     const twins = doc.twins ?? []
     savedCamera = doc.camera
     registerTwinNames(twins)
@@ -164,7 +189,8 @@ async function pickAndLoad(): Promise<void> {
   try {
     const path = await LogReplay.PickFile()
     if (!path || epoch !== sceneEpoch) return
-    await loadFeed(() => LogReplay.LoadFile(path))
+    const id = specId.value
+    await loadFeed(() => id ? LogReplay.LoadSpecFile(path, id) : LogReplay.LoadFile(path))
   } catch (e) {
     sceneError.value = '日志加载失败：' + (e as Error).message
   }
@@ -198,7 +224,7 @@ function resetStats(snapshot?: BatchStats | null, clearSamples = true): void {
     tickerEvents.value = []
     viewer?.clearPackets()
   }
-  if (snapshot) accumulate(snapshot)
+  if (snapshot && queryFeed.value) accumulate(snapshot)
   chartsDirty = false
   updateCharts()
 }
@@ -208,6 +234,8 @@ interface TickPayload {
   generation: number
   stats: BatchStats
   events?: PacketEvent[] | null
+  current?: State['current']
+  virtualTimeMs: number
   virtualTime: number
   index: number
   total: number
@@ -219,13 +247,14 @@ interface TickPayload {
 function displayCursor(p: TickPayload | State): void {
   generation = p.generation
   cursorIndex = p.index
-  cursorTime = p.virtualTime
+  cursorTime = p.virtualTimeMs ?? p.virtualTime * 1000
   playing.value = p.playing
   done.value = p.done
   const feed = feedInfo.value!
-  const duration = feed.endTime - feed.startTime
-  progress.value = duration > 0 ? (p.virtualTime - feed.startTime) / duration : Number(p.index === p.total)
-  vtimeText.value = fmtTime(p.virtualTime)
+  const start = feed.startTimeMs ?? feed.startTime * 1000
+  progress.value = durationMs.value > 0 ? (cursorTime - start) / durationMs.value : Number(p.index === p.total)
+  vtimeText.value = clockText(cursorTime, feed.timeZone)
+  record.value = recordText(p.current)
   indexText.value = `${p.index}/${p.total}`
   viewer?.setPacketsPaused(!p.playing && !p.done)
 }
@@ -240,7 +269,10 @@ function runReplay(work: () => void | Promise<State | void>, clearSamples = fals
     speed.value = state.speed
     loop.value = state.loop
     if (!state.feed || !state.stats) return
+    const changed = queryFeed.value !== isQuery(state.feed)
     feedInfo.value = state.feed
+    if (changed) await nextTick()
+    if (epoch !== sceneEpoch) return
     // 单次暂停或继续只增加一代。若还跨过了循环首拍，同一游标也属于另一轮。
     const missedRound = state.generation > generation + 1
     resetStats(state.stats, clearSamples || missedRound || state.index < cursorIndex)
@@ -254,11 +286,15 @@ function runReplay(work: () => void | Promise<State | void>, clearSamples = fals
 function onBatch(p: TickPayload): Promise<State> | void {
   if (!feedInfo.value || !playing.value || p.generation < generation) return
   const newRound = p.generation > generation
-  if (!newRound && (p.virtualTime < cursorTime || p.index < cursorIndex ||
+  if (!newRound && ((p.virtualTimeMs ?? p.virtualTime * 1000) < cursorTime || p.index < cursorIndex ||
       (p.index === cursorIndex && p.stats.total > 0))) return
   // 跨过首拍或中间丢拍时，以后端同一游标的完整快照恢复。
   if ((newRound && !p.looped) || p.index !== (newRound ? 0 : cursorIndex) + p.stats.total) {
     return LogReplay.GetState()
+  }
+  if (!queryFeed.value) {
+    displayCursor(p)
+    return
   }
   if (newRound) resetStats(p.stats)
   else if (p.stats.total) {
@@ -296,10 +332,6 @@ function accumulate(stats: BatchStats): void {
     if (last && last[0] === minute) last[1] += count
     else qpmBuckets.push([minute, count])
   }
-}
-
-function fmtTime(unix: number): string {
-  return new Date(unix * 1000).toLocaleTimeString('zh-CN', { hour12: false })
 }
 
 // ---------- 图表 ----------
@@ -372,7 +404,7 @@ function updateCharts(): void {
     tooltip: { trigger: 'axis', textStyle: { color: '#cfe3f5' } },
     xAxis: {
       type: 'category',
-      data: qpmBuckets.map(([m]) => new Date(m * 60000).toLocaleTimeString('zh-CN', { hour12: false, minute: '2-digit', hour: '2-digit' })),
+      data: qpmBuckets.map(([m]) => new Date(m * 60000).toLocaleTimeString('zh-CN', { timeZone: feedInfo.value?.timeZone, hour12: false, minute: '2-digit', hour: '2-digit' })),
       ...AXIS
     },
     yAxis: { type: 'value', ...AXIS },
@@ -521,7 +553,7 @@ function toggleFullscreen(): void {
       <WindowControls />
     </header>
     <main class="body">
-      <aside class="col left">
+      <aside v-if="queryFeed" class="col left">
         <KpiCards v-bind="kpi" />
       </aside>
       <section class="center">
@@ -531,29 +563,37 @@ function toggleFullscreen(): void {
           <button class="fs import-btn" @click="viewer?.restoreCamera('iso')">全景</button>
         </div>
         <div v-if="renderError" class="render-error" role="alert">{{ renderError }}</div>
-        <div v-if="!feedInfo" class="empty-hint">点击下方「打开日志」选择查询日志开始回放，或试试「演示数据」</div>
+        <div v-if="!feedInfo" class="empty-hint">选择数据规范并打开日志，或试试「演示数据」</div>
       </section>
-      <aside class="col right">
+      <aside v-if="queryFeed" class="col right">
         <ChartPanel ref="pieRef" title="渠道分布" @chart-click="onPieClick" />
         <ChartPanel ref="gaugeRef" title="缓存命中率" />
         <ChartPanel ref="trendRef" title="每分钟查询量" />
         <ChartPanel ref="custRef" title="客户查询 TOP" />
       </aside>
     </main>
-    <footer class="foot">
-      <LogTicker :events="tickerEvents" />
+    <footer v-if="queryFeed" class="foot">
+      <LogTicker :events="tickerEvents" :time-zone="feedInfo?.timeZone" />
+    </footer>
+    <footer v-else class="record">
+      <strong>当前记录</strong>{{ record || '等待第一条记录' }}
     </footer>
     <TimeBar
       :playing="playing"
       :done="done"
       :loop="loop"
       :speed="speed"
-      :duration="feedInfo ? feedInfo.endTime - feedInfo.startTime : 0"
+      :duration="durationMs"
       :progress="progress"
       :vtime-text="vtimeText"
       :index-text="indexText"
       :source="feedInfo?.source ?? ''"
       :loaded="!!feedInfo"
+      :zone="feedInfo?.timeZone"
+      :details="feedInfo ? sourceDetails(feedInfo) : ''"
+      :warnings="feedInfo?.diagnosticCount ?? 0"
+      :specs="specChoices"
+      v-model:spec-id="specId"
       @toggle="onToggle"
       @pause="onPause"
       @seek="onSeek"
@@ -643,6 +683,8 @@ html, body, #app { height: 100%; margin: 0; }
   color: rgba(165, 190, 215, 0.45);
   background: rgba(8, 16, 32, 0.35);
 }
+.record { padding: 12px 16px; background: #0d1524; font-size: 13px; overflow: auto; max-height: 120px; overflow-wrap: anywhere; }
+.record strong { color: #9fd8ff; margin-right: 18px; }
 .foot {
   flex: none;
   height: 150px;

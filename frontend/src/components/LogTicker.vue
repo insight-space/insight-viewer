@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { PacketEvent } from '../runtime/PacketLayer'
 
-const props = defineProps<{ events: PacketEvent[] }>()
+const props = defineProps<{ events: PacketEvent[]; timeZone?: string }>()
 
 const CHANNEL_NAMES: Record<string, string> = {
   XUNFENG: '迅风',
@@ -12,7 +12,7 @@ const CHANNEL_NAMES: Record<string, string> = {
 }
 
 function timeOf(ev: PacketEvent): string {
-  return new Date(ev.time * 1000).toLocaleTimeString('zh-CN', { hour12: false })
+  return new Date(ev.time * 1000).toLocaleTimeString('zh-CN', { hour12: false, timeZone: props.timeZone })
 }
 
 function channelName(ev: PacketEvent): string {

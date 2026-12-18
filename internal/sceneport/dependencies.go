@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"insight/viewer/internal/dataspec"
 	"insight/viewer/internal/scene"
 )
 
@@ -185,17 +186,8 @@ func modelData(root string, a scene.SceneAsset, outDir os.FileInfo) ([]byte, err
 	return glb, nil
 }
 
-type enumValue struct {
-	Value string `json:"value"`
-	Label string `json:"label"`
-}
-type field struct {
-	Key    string      `json:"key"`
-	Label  string      `json:"label"`
-	Type   string      `json:"type"`
-	Unit   string      `json:"unit,omitempty"`
-	Values []enumValue `json:"values,omitempty"`
-}
+// 展示包仍只保留声明字段与回放参数，排除说明、来源备注等制作信息。
+type field dataspec.Field
 type displaySpec struct {
 	Version  string `json:"version"`
 	ID       string `json:"id"`
@@ -204,7 +196,8 @@ type displaySpec struct {
 	Source   struct {
 		Type string `json:"type"`
 	} `json:"source"`
-	Fields []field `json:"fields"`
+	Replay *dataspec.Replay `json:"replay,omitempty"`
+	Fields []field          `json:"fields"`
 }
 
 func readSpec(root, rel string, decl scene.SceneSpec) (displaySpec, map[string]field, error) {
@@ -233,6 +226,9 @@ func readSpec(root, rel string, decl scene.SceneSpec) (displaySpec, map[string]f
 		if _, seen := fields[f.Key]; seen {
 			return spec, nil, fmt.Errorf("字段 %s 重复", f.Key)
 		}
+		if spec.Replay != nil && f.Required && !slices.Contains(decl.Fields, f.Key) {
+			return spec, nil, fmt.Errorf("场景未声明回放必填字段 %s", f.Key)
+		}
 		fields[f.Key] = f
 	}
 	spec.Fields = []field{}
@@ -241,24 +237,19 @@ func readSpec(root, rel string, decl scene.SceneSpec) (displaySpec, map[string]f
 		if !ok {
 			return spec, nil, fmt.Errorf("缺少字段 %s", key)
 		}
-		switch f.Type {
-		case "string", "number", "bool":
+		if f.Type != "enum" {
 			f.Values = nil
-		case "enum":
-			seen := map[string]bool{}
-			if len(f.Values) == 0 {
-				return spec, nil, fmt.Errorf("字段 %s 未定义枚举值", key)
-			}
-			for _, v := range f.Values {
-				if v.Value == "" || seen[v.Value] {
-					return spec, nil, fmt.Errorf("字段 %s 枚举值为空或重复", key)
-				}
-				seen[v.Value] = true
-			}
-		default:
-			return spec, nil, fmt.Errorf("字段 %s 不支持的类型 %s", key, f.Type)
 		}
 		spec.Fields = append(spec.Fields, f)
+	}
+	if spec.Replay != nil || len(spec.Fields) > 0 {
+		runtimeSpec := dataspec.Spec{Replay: spec.Replay, Source: dataspec.Source{Type: spec.Source.Type}}
+		for _, f := range spec.Fields {
+			runtimeSpec.Fields = append(runtimeSpec.Fields, dataspec.Field(f))
+		}
+		if err := runtimeSpec.Validate(); err != nil {
+			return spec, nil, err
+		}
 	}
 	return spec, fields, nil
 }
@@ -275,7 +266,7 @@ func (f field) accepts(c *scene.BindingCond) bool {
 	case bool:
 		return f.Type == "bool"
 	case string:
-		return f.Type == "string" || f.Type == "enum" && slices.ContainsFunc(f.Values, func(item enumValue) bool { return item.Value == v })
+		return f.Type == "string" || f.Type == "enum" && slices.ContainsFunc(f.Values, func(item dataspec.EnumValue) bool { return item.Value == v })
 	}
 	return false
 }

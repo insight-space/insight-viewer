@@ -17,6 +17,7 @@ import (
 // Wails uses Go's `embed` package to embed the frontend files into the binary.
 // Any files in the frontend/dist folder will be embedded into the binary and
 // made available to the frontend.
+//
 //go:embed all:frontend/dist
 var assets embed.FS
 
@@ -64,16 +65,17 @@ func main() {
 	app.RegisterService(application.NewService(NewWindowService(win)))
 
 	// 日志回放服务：事件批量经窗口 EmitEvent 推前端；文件对话框注入原生实现
-	logSvc := logreplay.NewService(
+	logSvc := logreplay.NewProjectService(
 		func(name string, data any) { win.EmitEvent(name, data) },
 		func(title string) (string, error) {
 			return app.Dialog.OpenFile().
 				CanChooseFiles(true).
 				CanChooseDirectories(false).
-				AddFilter("日志文件 (LOG/CSV/JSONL)", "*.log;*.csv;*.jsonl;*.json;*.txt").
+				AddFilter("日志文件 (LOG/CSV/TSV/JSONL)", "*.log;*.csv;*.tsv;*.jsonl;*.json;*.txt").
 				SetTitle(title).
 				PromptForSingleSelection()
 		},
+		func() string { return dataRoot },
 	)
 	app.RegisterService(application.NewService(logSvc))
 

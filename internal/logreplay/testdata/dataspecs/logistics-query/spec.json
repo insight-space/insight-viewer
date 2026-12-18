@@ -1,0 +1,61 @@
+{
+  "version": "1.0",
+  "id": "logistics-query",
+  "name": "云港查询事件",
+  "description": "云港数据中转平台运行日志的查询事件流，由日志回放（log-replay）解析消费",
+  "source": {
+    "type": "log-replay",
+    "note": "平台运行时文本日志（.log，按行重建查询完成/失败事件并按 trace 聚合渠道）或 CSV/TSV/JSONL 导出"
+  },
+  "replay": {
+    "mode": "event",
+    "timeField": "time",
+    "timeFormat": "unix_s",
+    "timeZone": "Asia/Shanghai",
+    "businessKey": "queryNo"
+  },
+  "fields": [
+    { "key": "time", "required": true, "label": "时间", "type": "number", "unit": "unix秒" },
+    { "key": "queryNo", "required": true, "label": "运单编号", "type": "string" },
+    {
+      "key": "channel", "required": true,
+      "label": "上游渠道",
+      "type": "enum",
+      "values": [
+        { "value": "XUNFENG", "label": "迅风" },
+        { "value": "LANJING", "label": "蓝鲸" },
+        { "value": "FEIYU", "label": "飞羽" },
+        { "value": "QIANLI", "label": "千里" },
+        { "value": "SELF", "label": "自营" }
+      ]
+    },
+    {
+      "key": "product", "required": true,
+      "label": "产品",
+      "type": "enum",
+      "values": [
+        { "value": "TRACK_QUERY", "label": "轨迹查询" },
+        { "value": "ROUTE_PLAN", "label": "路由规划" },
+        { "value": "ETA_PREDICT", "label": "时效预测" },
+        { "value": "SIGN_PROOF", "label": "签收凭证" },
+        { "value": "FREIGHT_EST", "label": "运费试算" },
+        { "value": "LABEL_PRINT", "label": "电子面单" }
+      ]
+    },
+    { "key": "cacheHit", "required": true, "label": "缓存命中", "type": "bool" },
+    {
+      "key": "status", "required": true,
+      "label": "状态",
+      "type": "enum",
+      "values": [
+        { "value": "SUCCESS", "label": "成功" },
+        { "value": "FAILED", "label": "失败" },
+        { "value": "TIMEOUT", "label": "超时" },
+        { "value": "PENDING", "label": "处理中" }
+      ]
+    },
+    { "key": "responseTime", "required": true, "label": "响应耗时", "type": "number", "unit": "ms" },
+    { "key": "amount", "required": true, "label": "扣费金额", "type": "number", "unit": "元" },
+    { "key": "customerId", "required": true, "label": "客户ID", "type": "number" }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "version": "1.0",
+  "id": "pump-state",
+  "revision": 1,
+  "name": "泵站遥测",
+  "source": { "type": "log-replay" },
+  "replay": {
+    "mode": "state",
+    "timeField": "time",
+    "timeFormat": "unix_s",
+    "timeZone": "Asia/Shanghai",
+    "businessKey": "deviceId"
+  },
+  "fields": [
+    { "key": "time", "required": true, "label": "时间", "type": "number", "unit": "unix秒" },
+    { "key": "deviceId", "required": true, "label": "设备编号", "type": "string" },
+    {
+      "key": "state", "required": true, "label": "状态", "type": "enum",
+      "values": [
+        { "value": "RUN", "label": "运行" },
+        { "value": "STOP", "label": "停机" },
+        { "value": "ALARM", "label": "告警" }
+      ]
+    },
+    { "key": "flow", "required": true, "label": "流量", "type": "number", "unit": "m³/h" }
+  ]
+}

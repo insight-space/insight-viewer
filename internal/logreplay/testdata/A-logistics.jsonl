@@ -1,0 +1,6 @@
+{"time":1800000000,"queryNo":"Q1","channel":"XUNFENG","product":"TRACK_QUERY","cacheHit":false,"status":"SUCCESS","responseTime":1600,"amount":1.25,"customerId":1}
+{"time":1800000001,"queryNo":"Q2","channel":"XUNFENG","product":"TRACK_QUERY","cacheHit":true,"status":"SUCCESS","responseTime":80,"amount":0.25,"customerId":2}
+{"time":1800000002,"queryNo":"Q3","channel":"FEIYU","product":"TRACK_QUERY","cacheHit":false,"status":"FAILED","responseTime":1200,"amount":0,"customerId":1}
+{"time":1800000003,"queryNo":"Q4","channel":"SELF","product":"TRACK_QUERY","cacheHit":false,"status":"TIMEOUT","responseTime":4000,"amount":0,"customerId":1}
+{"time":1800000060,"queryNo":"Q5","channel":"QIANLI","product":"TRACK_QUERY","cacheHit":false,"status":"PENDING","responseTime":0,"amount":0,"customerId":2}
+{"time":1800000061,"queryNo":"Q6","channel":"LANJING","product":"TRACK_QUERY","cacheHit":true,"status":"SUCCESS","responseTime":200,"amount":2.50,"customerId":2}

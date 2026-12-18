@@ -1,4 +1,5 @@
 <script setup lang="ts">
+const specId = defineModel<string>('specId', { required: true })
 const props = defineProps<{
   playing: boolean
   done: boolean
@@ -10,6 +11,10 @@ const props = defineProps<{
   indexText: string
   source: string
   loaded: boolean
+  specs: { id: string; name: string }[]
+  details: string
+  warnings: number
+  zone?: string
 }>()
 
 const emit = defineEmits<{
@@ -31,7 +36,11 @@ function onInput(ev: Event): void {
 
 <template>
   <div class="timebar">
-    <button class="file-btn" :class="{ loaded }" title="选择日志文件（CSV / JSONL / 文本日志）" @click="emit('pick')">
+    <select v-if="specs.length" v-model="specId" class="speed spec" aria-label="文件数据规范" title="下次打开文件时使用的数据规范">
+      <option value="">云港兼容模式</option>
+      <option v-for="s in specs" :key="s.id" :value="s.id">{{ s.name }}</option>
+    </select>
+    <button class="file-btn" :class="{ loaded }" title="选择日志文件（CSV / TSV / JSONL / 文本日志）" @click="emit('pick')">
       {{ loaded ? '↻ 更换日志' : '⬆ 打开日志' }}
     </button>
     <button class="demo-btn" title="内置演示数据（约 3000 条，无需日志文件）" @click="emit('demo')">⚡ 演示数据</button>
@@ -57,7 +66,9 @@ function onInput(ev: Event): void {
       @input="onInput"
     />
     <span class="index">{{ indexText }}</span>
-    <span class="source" :title="source">{{ source }}</span>
+    <span v-if="zone" class="zone">{{ zone }}</span>
+    <span v-if="warnings" class="warnings" :title="details">{{ warnings }} 条提示</span>
+    <span class="source" :title="details">{{ source }}</span>
   </div>
 </template>
 
@@ -144,7 +155,7 @@ function onInput(ev: Event): void {
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   color: #00e5ff;
-  width: 74px;
+  min-width: 102px;
   text-align: center;
 }
 .slider {
@@ -159,6 +170,11 @@ function onInput(ev: Event): void {
   color: #7d93ad;
   white-space: nowrap;
 }
+.speed.spec { width: 125px; }
+.zone, .warnings { font-size: 12px; white-space: nowrap; color: #9fd8ff; }
+.warnings { color: #ffc94d; cursor: help; }
+.slider { min-width: 64px; }
+@media (max-width: 1250px) { .timebar { flex-wrap: wrap; gap: 6px; } }
 .source {
   font-size: 12px;
   color: #5a7a96;

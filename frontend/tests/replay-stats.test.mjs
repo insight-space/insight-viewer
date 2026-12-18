@@ -19,7 +19,7 @@ const server = await createServer({
     load(id) {
       if (id === '\0desktop') return `
         export const Viewer3D = {}, ToggleFullscreen = () => {}
-        export const api = {}
+        export const api = {}, List = () => [], ReplaySpecs = () => [{id:'pump-state',name:'泵站遥测'}]
         export const Start = () => api.start(), Pause = () => api.pause(), Seek = f => api.seek(f)
         export const Unload = () => api.unload(), Get = id => api.get(id), GetState = () => api.state()
         export default { render: () => null }
@@ -256,5 +256,41 @@ test('完整工程镜头传入渲染器，缺件提示在加载结束后仍可�
     await app.switchScene('next')
     assert.equal(app.renderError.value, '')
     assert.equal(clears, 2)
+  })
+})
+
+test('泵站使用毫秒进度和声明时区，不向查询动画或统计送样本', async () => {
+  const { samples, text } = await replay([], async app => {
+    const start = base * 1000 + 100
+    app.feedInfo.value = {
+      ...feed, specId: 'pump-state', mode: 'state', timeZone: 'UTC',
+      startTimeMs: start, endTimeMs: start + 500, source: 'B-pump.csv',
+      diagnosticCount: 1, diagnostics: [{ line: 3, field: 'state', message: '未知枚举值' }]
+    }
+    app.onBatch({
+      generation: 0, playing: true, done: false, index: 1, total: 6,
+      virtualTime: base, virtualTimeMs: start + 125, stats: { ...burst(1).stats, success: 0 },
+      current: { timeMs: start, businessKey: 'P01', line: 2, fields: { flow: 0, active: false } },
+      events: [{ timeMs: start, businessKey: 'P01' }]
+    })
+    assert.equal(app.progress.value, 0.25)
+    assert.equal(app.vtimeText.value, '08:00:00.225')
+    assert.equal(app.kpi.value.total, 0)
+    assert.deepEqual(app.tickerEvents.value, [])
+  })
+  assert.deepEqual(samples, [])
+  assert.match(text, /P01/)
+  assert.match(text, /flow.*0.*active.*false/)
+  assert.doesNotMatch(text, /成功金额|渠道分布/)
+  assert.match(text, /UTC/)
+  assert.match(text, /1 条提示/)
+})
+
+test('空场景目录也可以选择数据规范', async () => {
+  await replay([], async app => {
+    app.chartFlushTimer = 1
+    await app.loadInitialScene()
+    assert.equal(app.specChoices.value[0].id, 'pump-state')
+    assert.match(app.sceneError.value, /暂无场景/)
   })
 })
