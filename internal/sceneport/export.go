@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	scenedoc "insight/viewer/internal/scene"
 )
 
 // Export 在目标目录写临时包，ZIP 和输出文件都成功关闭后才替换旧包。
@@ -61,21 +63,21 @@ func (s *Service) writePackage(sceneID string, outDir os.FileInfo, out io.WriteC
 	if err != nil {
 		return 0, err
 	}
-	name, err := sceneName(meta, sceneID)
+	info, err := sceneMeta(meta, sceneID)
 	if err != nil {
 		return 0, err
 	}
-	scene, err := os.ReadFile(filepath.Join(dir, "scene.json"))
+	scene, err := os.ReadFile(filepath.Join(dir, scenedoc.RevisionFile(info.Revision)))
 	if err != nil {
 		return 0, err
 	}
-	refs, err := sceneAssets(scene)
+	refs, err := sceneAssets(scene, info.Revision)
 	if err != nil {
 		return 0, err
 	}
 
 	w := packageWriter{zw: zw, mf: Manifest{
-		Version: 1, Kind: "insight-scene", SceneID: sceneID, SceneName: name,
+		Version: 1, Kind: "insight-scene", SceneID: sceneID, SceneName: info.Name,
 		ExportedAt: time.Now().Format("2006-01-02 15:04:05"),
 	}}
 	if _, err := w.add("meta.json", bytes.NewReader(meta)); err != nil {

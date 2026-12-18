@@ -1,5 +1,5 @@
 // Package scene 提供场景读取服务（只读 {dataRoot}/scenes/，由 studio 编辑落盘）。
-// 每场景一个目录，meta.json（元数据）与 scene.json（SceneDoc）分开落盘。
+// 每场景一个目录，meta.json 指向已完整写入的 scene.<修订号>.json。
 package scene
 
 import (
@@ -131,6 +131,7 @@ type SceneSpec struct {
 
 // SceneMeta 场景元数据（列表项）
 type SceneMeta struct {
+	Revision  int    `json:"revision"`
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	TwinCount int    `json:"twinCount"`
@@ -144,13 +145,9 @@ type SceneDetail struct {
 	Doc  SceneDoc  `json:"doc"`
 }
 
-// sceneFileMeta 元数据与场景文档分开存，列表接口只读 meta.json
-type sceneFileMeta struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	TwinCount int    `json:"twinCount"`
-	CreatedAt string `json:"createdAt"`
-	UpdatedAt string `json:"updatedAt"`
+// RevisionFile 只能由已校验的正整数修订号构造。
+func RevisionFile(revision int) string {
+	return fmt.Sprintf("scene.%d.json", revision)
 }
 
 // Service 场景读取服务
@@ -169,17 +166,18 @@ func (s *Service) scenesDir() string {
 
 // validID 拒绝携带路径成分的 id，防止目录穿越
 func validID(id string) bool {
-	return id != "" && !strings.ContainsAny(id, `/\`) && !strings.Contains(id, "..")
+	return filepath.IsLocal(id) && !strings.HasSuffix(id, ".") && !strings.HasSuffix(id, " ") && !strings.ContainsAny(id, "/\\:\x00") && !strings.Contains(id, "..")
 }
 
-// List 场景列表，按目录修改时间倒序
+// List 场景列表，按已生效修订的提交时间倒序
 func (s *Service) List() []SceneMeta {
-	entries, err := os.ReadDir(s.scenesDir())
+	base := s.scenesDir()
+	entries, err := os.ReadDir(base)
 	if err != nil {
 		return []SceneMeta{}
 	}
 	type item struct {
-		meta sceneFileMeta
+		meta SceneMeta
 		mt   time.Time
 	}
 	var items []item
@@ -187,15 +185,15 @@ func (s *Service) List() []SceneMeta {
 		if !e.IsDir() {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(s.scenesDir(), e.Name(), "meta.json"))
+		b, err := os.ReadFile(filepath.Join(base, e.Name(), "meta.json"))
 		if err != nil {
 			continue
 		}
-		var meta sceneFileMeta
-		if json.Unmarshal(b, &meta) != nil {
+		var meta SceneMeta
+		if json.Unmarshal(b, &meta) != nil || meta.ID != e.Name() || meta.Revision < 1 {
 			continue
 		}
-		info, err := e.Info()
+		info, err := os.Stat(filepath.Join(base, e.Name(), "meta.json"))
 		if err != nil {
 			continue
 		}
@@ -204,7 +202,7 @@ func (s *Service) List() []SceneMeta {
 	sort.Slice(items, func(i, j int) bool { return items[i].mt.After(items[j].mt) })
 	metas := make([]SceneMeta, 0, len(items))
 	for _, it := range items {
-		metas = append(metas, toMeta(it.meta))
+		metas = append(metas, it.meta)
 	}
 	return metas
 }
@@ -218,13 +216,13 @@ func (s *Service) Get(id string) (SceneDetail, error) {
 	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
 		return SceneDetail{}, fmt.Errorf("场景不存在: %s", id)
 	}
-	var meta sceneFileMeta
+	var meta SceneMeta
 	if b, err := os.ReadFile(filepath.Join(dir, "meta.json")); err != nil {
 		return SceneDetail{}, fmt.Errorf("场景元数据缺失: %s", id)
-	} else if json.Unmarshal(b, &meta) != nil {
+	} else if json.Unmarshal(b, &meta) != nil || meta.ID != id || meta.Revision < 1 {
 		return SceneDetail{}, fmt.Errorf("场景元数据解析失败: %s", id)
 	}
-	b, err := os.ReadFile(filepath.Join(dir, "scene.json"))
+	b, err := os.ReadFile(filepath.Join(dir, RevisionFile(meta.Revision)))
 	if err != nil {
 		return SceneDetail{}, fmt.Errorf("场景文档缺失: %s", id)
 	}
@@ -232,12 +230,8 @@ func (s *Service) Get(id string) (SceneDetail, error) {
 	if err != nil {
 		return SceneDetail{}, fmt.Errorf("场景 %s: %w", id, err)
 	}
-	return SceneDetail{Meta: toMeta(meta), Doc: doc}, nil
-}
-
-func toMeta(m sceneFileMeta) SceneMeta {
-	return SceneMeta{
-		ID: m.ID, Name: m.Name, TwinCount: m.TwinCount,
-		CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,
+	if doc.Revision != meta.Revision {
+		return SceneDetail{}, fmt.Errorf("场景 %s 修订不一致: %d / %d", id, meta.Revision, doc.Revision)
 	}
+	return SceneDetail{Meta: meta, Doc: doc}, nil
 }

@@ -10,8 +10,12 @@ $zip = & (Join-Path $PSScriptRoot 'New-PreflightKit.ps1') -ViewerPath $ViewerPat
 $unpacked = Join-Path $work '独立 副本'
 [IO.Compression.ZipFile]::ExtractToDirectory($zip.Path, $unpacked)
 $package = Join-Path $unpacked 'Insight-Viewer-M0-05-x64'
-$scenePath = Join-Path $package 'data/中文预检/scenes/r01/scene.json'
-if ((Get-Content -LiteralPath $scenePath -Raw | ConvertFrom-Json).twins.Count -ne 2) { throw '预检场景不完整' }
+$scenePath = Join-Path $package 'data/中文预检/scenes/r01/scene.1.json'
+$doc = Get-Content -LiteralPath $scenePath -Raw | ConvertFrom-Json
+$meta = Get-Content -LiteralPath (Join-Path (Split-Path $scenePath) 'meta.json') -Raw | ConvertFrom-Json
+if ($meta.id -ne 'r01' -or $meta.revision -ne 1 -or $doc.revision -ne $meta.revision -or $doc.twins.Count -ne 2) {
+    throw '预检场景不完整或修订不一致'
+}
 if ((Get-Content -Raw -LiteralPath (Join-Path $package 'app/config.yaml')).Trim() -ne "dataRoot: '../data/中文预检'") {
     throw '未隔离共享目录或配置编码异常'
 }
@@ -42,10 +46,10 @@ Add-Content -LiteralPath (Join-Path $package 'R01.txt') -Value '复测'
 $null = Invoke-PreflightTest $true
 Add-Content -LiteralPath $scenePath -Value ' '
 $changed = Invoke-PreflightTest $false
-if (-not ($changed.Issues -match 'scene.json')) { throw '未定位摘要异常' }
+if (-not ($changed.Issues -match 'scene\.1\.json')) { throw '未定位摘要异常' }
 [IO.File]::Move($scenePath, "$scenePath.missing")
 $missing = Invoke-PreflightTest $false
-if (-not ($missing.Issues -match 'scene.json')) { throw '未定位缺失文件' }
+if (-not ($missing.Issues -match 'scene\.1\.json')) { throw '未定位缺失文件' }
 Set-Content -LiteralPath (Join-Path $package 'manifest.json') -Value '{'
 $null = Invoke-PreflightTest $false
 if ((Get-ChildItem -LiteralPath $package -Filter 'R01-*.json').Count -ne 5) { throw '未保留历次报告' }

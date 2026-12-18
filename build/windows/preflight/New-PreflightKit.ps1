@@ -34,9 +34,9 @@ Copy-Item -LiteralPath $viewer.FullName -Destination (Join-Path $root 'app/Viewe
 Set-Content -LiteralPath (Join-Path $root 'app/config.yaml') -Encoding utf8NoBOM -Value "dataRoot: '../data/中文预检'"
 $scene = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'scene.json') -Encoding utf8 -Raw
 $doc = $scene | ConvertFrom-Json
-$meta = [ordered]@{id='r01'; name=$doc.project; twinCount=$doc.twins.Count}
+$meta = [ordered]@{id='r01'; name=$doc.project; revision=$doc.revision; twinCount=$doc.twins.Count}
 $meta | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root "$scenePath/meta.json") -Encoding utf8NoBOM
-Set-Content -LiteralPath (Join-Path $root "$scenePath/scene.json") -Value $scene -Encoding utf8NoBOM
+Set-Content -LiteralPath (Join-Path $root "$scenePath/scene.$($doc.revision).json") -Value $scene -Encoding utf8NoBOM
 # Windows PowerShell 5.1 需要 BOM 才能可靠读取中文脚本。
 foreach ($name in '01-Check.cmd','Check.ps1','Collect-Environment.ps1','README.txt','R01.txt') {
     $encoding = if ($name.EndsWith('.cmd')) { 'ascii' } else { 'utf8BOM' }

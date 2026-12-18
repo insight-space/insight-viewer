@@ -18,8 +18,8 @@ func TestImportMultiFileAsset(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write(src, "scenes/a/meta.json", `{"id":"a","name":"A"}`)
-	write(src, "scenes/a/scene.json", packageScene(t, "m"))
+	write(src, "scenes/a/meta.json", `{"id":"a","name":"A","revision":1}`)
+	write(src, "scenes/a/scene.1.json", packageScene(t, "m"))
 	files := map[string]string{
 		"meta.json":    `{"id":"m"}`,
 		"model.glb":    "glb",

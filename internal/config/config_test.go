@@ -82,3 +82,19 @@ func TestWriteDataRootOverwrite(t *testing.T) {
 		t.Errorf("应替换而非追加:\n%s", string(b))
 	}
 }
+
+func TestDataRootWithHash(t *testing.T) {
+	for _, line := range []string{"dataRoot: 泵站#1 # 路径", "dataRoot: '泵站#1' # 路径", `dataRoot: "泵站#1" # 路径`} {
+		if got := yamlValue(line, "dataRoot"); got != "泵站#1" {
+			t.Fatalf("%q 读取为 %q", line, got)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	root := filepath.Join(t.TempDir(), "泵站 #1 '项目'")
+	if err := WriteDataRoot(path, root); err != nil {
+		t.Fatal(err)
+	}
+	if got := yamlValue(readFile(path), "dataRoot"); got != root {
+		t.Fatalf("重启后读取 %q，期望 %q", got, root)
+	}
+}

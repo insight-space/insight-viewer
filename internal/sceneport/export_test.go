@@ -15,7 +15,7 @@ import (
 	"testing"
 )
 
-const exportMeta = `{"id":"a","name":"A"}`
+const exportMeta = `{"id":"a","name":"A","revision":1}`
 
 func writeExportFile(t *testing.T, root, name, data string) {
 	t.Helper()
@@ -37,7 +37,7 @@ func TestExportRequiresModelGLB(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root, out := t.TempDir(), t.TempDir()
 			writeExportFile(t, root, "scenes/a/meta.json", exportMeta)
-			writeExportFile(t, root, "scenes/a/scene.json", packageScene(t, "asset1", "asset1"))
+			writeExportFile(t, root, "scenes/a/scene.1.json", packageScene(t, "asset1", "asset1"))
 			if tc.file != "" {
 				writeExportFile(t, root, "models/asset1/"+tc.file, "")
 			}
@@ -56,7 +56,7 @@ func TestFlowRejectsExplicitModel(t *testing.T) {
 	root := t.TempDir()
 	writeExportFile(t, root, "scenes/a/meta.json", exportMeta)
 	doc := strings.Replace(packageScene(t), `"id":"line1"`, `"id":"line1","assetId":"pump"`, 1)
-	writeExportFile(t, root, "scenes/a/scene.json", doc)
+	writeExportFile(t, root, "scenes/a/scene.1.json", doc)
 	writeExportFile(t, root, "models/pump/model.glb", "glb")
 	n, err := NewService(root).Export("a", filepath.Join(t.TempDir(), "flow.iscene"))
 	if n != 0 || err == nil || !strings.Contains(err.Error(), "line1") || !strings.Contains(err.Error(), "pump") {
@@ -74,6 +74,9 @@ func TestExportManifest(t *testing.T) {
 		"models/asset1/空文件.txt":      "",
 	}
 	for name, data := range want {
+		if name == "scene.json" {
+			name = "scene.1.json"
+		}
 		if !strings.HasPrefix(name, "models/") {
 			name = "scenes/a/" + name
 		}
@@ -128,7 +131,7 @@ func TestExportManifest(t *testing.T) {
 func TestExportKeepsOldPackage(t *testing.T) {
 	root, out := t.TempDir(), t.TempDir()
 	writeExportFile(t, root, "scenes/a/meta.json", exportMeta)
-	writeExportFile(t, root, "scenes/a/scene.json", packageScene(t, "asset1", "asset1"))
+	writeExportFile(t, root, "scenes/a/scene.1.json", packageScene(t, "asset1", "asset1"))
 	modelDir := filepath.Join(root, "models", "asset1")
 	writeExportFile(t, modelDir, "model.glb", "glb")
 	check := func(dir string) {
@@ -168,7 +171,7 @@ func (o *failingOutput) Close() error {
 func TestExportCloseErrors(t *testing.T) {
 	root := t.TempDir()
 	writeExportFile(t, root, "scenes/a/meta.json", exportMeta)
-	writeExportFile(t, root, "scenes/a/scene.json", packageScene(t, "asset1", "asset1"))
+	writeExportFile(t, root, "scenes/a/scene.1.json", packageScene(t, "asset1", "asset1"))
 	writeExportFile(t, root, "models/asset1/model.glb", "glb")
 	dir, err := os.Stat(t.TempDir())
 	if err != nil {

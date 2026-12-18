@@ -16,7 +16,7 @@ try {
 $required = @(
     '01-Check.cmd','Check.ps1','Collect-Environment.ps1','README.txt',
     'app/config.yaml','app/Viewer.exe',
-    'data/中文预检/scenes/r01/meta.json','data/中文预检/scenes/r01/scene.json'
+    'data/中文预检/scenes/r01/meta.json','data/中文预检/scenes/r01/scene.1.json'
 )
 # 只按固定的相对路径检查，清单不决定要读取或执行的路径。
 foreach ($name in $required) {

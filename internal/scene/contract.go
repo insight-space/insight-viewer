@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"strings"
 )
 
@@ -58,7 +57,7 @@ func validKey(id string) bool {
 }
 
 func validResourceID(id string) bool {
-	return validKey(id) && validID(id) && filepath.IsLocal(id) && !strings.ContainsAny(id, ":\x00") && !strings.HasSuffix(id, ".")
+	return validKey(id) && validID(id)
 }
 
 // Validate 只核对文档内的声明与引用。文件存在性和内容摘要由场景包检查。

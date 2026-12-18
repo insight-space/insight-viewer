@@ -45,12 +45,12 @@ func TestExportImportRoundTrip(t *testing.T) {
 	if err := os.MkdirAll(sceneDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	meta := `{"name":"测试场景","updatedAt":"2026-12-17 10:00:00"}`
+	meta := `{"id":"abc123","revision":1,"name":"测试场景","updatedAt":"2026-12-17 10:00:00"}`
 	doc := packageScene(t, "m1", "m2")
 	if err := os.WriteFile(filepath.Join(sceneDir, "meta.json"), []byte(meta), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(sceneDir, "scene.json"), []byte(doc), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(sceneDir, "scene.1.json"), []byte(doc), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"m1", "m2"} {
@@ -84,7 +84,7 @@ func TestExportImportRoundTrip(t *testing.T) {
 		t.Errorf("sceneID = %s, 期望 abc123", sceneID)
 	}
 	// 场景文件一致
-	gotDoc, err := os.ReadFile(filepath.Join(dst, "scenes", "abc123", "scene.json"))
+	gotDoc, err := os.ReadFile(filepath.Join(dst, "scenes", "abc123", "scene.1.json"))
 	if err != nil || string(gotDoc) != doc {
 		t.Errorf("scene.json 不一致: %v", err)
 	}

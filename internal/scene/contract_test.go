@@ -13,10 +13,19 @@ func readDoc(t *testing.T, data string) (SceneDoc, error) {
 	t.Helper()
 	root := t.TempDir()
 	dir := filepath.Join(root, "scenes", "test")
+	var header struct {
+		Revision int `json:"revision"`
+	}
+	_ = json.Unmarshal([]byte(data), &header)
+	rev := max(header.Revision, 1)
+	meta, err := json.Marshal(SceneMeta{ID: "test", Revision: rev})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for file, content := range map[string]string{"meta.json": `{"id":"test"}`, "scene.json": data} {
+	for file, content := range map[string]string{"meta.json": string(meta), RevisionFile(rev): data} {
 		if err := os.WriteFile(filepath.Join(dir, file), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}

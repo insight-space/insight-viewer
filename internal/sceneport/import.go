@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	scenedoc "insight/viewer/internal/scene"
 )
 
 // Import 先在独立临时目录内解包并对账。相同内容可重复导入，已有目录不修补、不覆盖。
@@ -135,25 +137,26 @@ func stagePackage(stage string, mf Manifest, entries []*zip.File) ([]packageDir,
 	for name := range declared {
 		return nil, fmt.Errorf("缺少清单文件: %s", name)
 	}
-	if err := checkScene(filepath.Join(stage, scene.rel), mf.SceneID, models); err != nil {
+	if err := checkScene(filepath.Join(stage, scene.rel), mf.SceneID, models, scene); err != nil {
 		return nil, err
 	}
 	return dirs, nil
 }
 
-func checkScene(path, id string, models map[string]*packageDir) error {
+func checkScene(path, id string, models map[string]*packageDir, target *packageDir) error {
 	meta, err := os.ReadFile(filepath.Join(path, "meta.json"))
 	if err != nil {
 		return fmt.Errorf("缺少场景 meta.json: %w", err)
 	}
-	if _, err = sceneName(meta, id); err != nil {
+	info, err := sceneMeta(meta, id)
+	if err != nil {
 		return err
 	}
 	data, err := os.ReadFile(filepath.Join(path, "scene.json"))
 	if err != nil {
 		return fmt.Errorf("缺少场景 scene.json: %w", err)
 	}
-	refs, err := sceneAssets(data)
+	refs, err := sceneAssets(data, info.Revision)
 	if err != nil {
 		return err
 	}
@@ -176,6 +179,16 @@ func checkScene(path, id string, models map[string]*packageDir) error {
 	}
 	for id := range models {
 		return fmt.Errorf("清单模型 %s 未被场景引用", id)
+	}
+	// 包内固定为 scene.json，校验完成后在暂存区转换为生效修订的文件名。
+	filename := scenedoc.RevisionFile(info.Revision)
+	if err := os.Rename(filepath.Join(path, "scene.json"), filepath.Join(path, filename)); err != nil {
+		return err
+	}
+	for i, f := range target.files {
+		if f.Path == "scene.json" {
+			target.files[i].Path = filename
+		}
 	}
 	return nil
 }

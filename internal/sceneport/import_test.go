@@ -19,7 +19,7 @@ func testEntries(t *testing.T) []zipEntry {
 	t.Helper()
 	entries := []zipEntry{
 		{"manifest.json", `{"kind":"insight-scene","version":1,"sceneId":"line","models":["pump"]}`},
-		{"meta.json", `{"id":"line","name":"Line"}`},
+		{"meta.json", `{"id":"line","name":"Line","revision":1}`},
 		{"scene.json", packageScene(t, "pump")},
 		{"models/pump/meta.json", `{"id":"pump"}`},
 		{"models/pump/model.png", "png"},
@@ -125,6 +125,9 @@ func TestReverseImport(t *testing.T) {
 		files := installedFiles(t, root)
 		for _, e := range entries {
 			dest := e.path
+			if dest == "scene.json" {
+				dest = "scene.1.json"
+			}
 			if dest == "manifest.json" {
 				continue
 			}
@@ -148,7 +151,7 @@ func TestImportTargetConflict(t *testing.T) {
 		{"models/pump/model.png", "", true},
 		{"models/pump/model.glb", "xyz", false}, // 同长度也应检测内容
 		{"models/pump/meta.json", `{"id":"x"}`, false},
-		{"scenes/line/scene.json", `{"twins":[]}`, false},
+		{"scenes/line/scene.1.json", `{"twins":[]}`, false},
 		{"scenes/line/meta.json", "", true},
 	} {
 		t.Run(tc.file+tc.data, func(t *testing.T) {
@@ -183,6 +186,11 @@ func TestImportInvalidArchive(t *testing.T) {
 		{"case alias", "MODEL.GLB", func(e []zipEntry) []zipEntry { return append(e, zipEntry{"models/pump/MODEL.GLB", "conflict"}) }},
 		{"undeclared model", "other", func(e []zipEntry) []zipEntry { return append(e, zipEntry{"models/other/model.glb", "extra"}) }},
 		{"undeclared dependency", "pump1", func(e []zipEntry) []zipEntry { e[2].body = packageScene(t, "other"); updateFileList(t, e); return e }},
+		{"wrong revision", "修订", func(e []zipEntry) []zipEntry {
+			e[1].body = `{"id":"line","name":"Line","revision":2}`
+			updateFileList(t, e)
+			return e
+		}},
 		{"obsolete version", "1.0", func(e []zipEntry) []zipEntry {
 			e[2].body = `{"version":"1.0","twins":[]}`
 			updateFileList(t, e)
@@ -283,13 +291,13 @@ func TestInstallRollsBackNewDirectories(t *testing.T) {
 
 func TestSceneAssetReferences(t *testing.T) {
 	doc := packageScene(t, "tank", "tank")
-	got, err := sceneAssets([]byte(doc))
+	got, err := sceneAssets([]byte(doc), 1)
 	if err != nil || len(got) != 1 || got[0].ID != "tank" {
 		t.Fatalf("场景引用或去重失败: %+v, %v", got, err)
 	}
 	for _, id := range []string{"", "other", "../pump"} {
 		bad := strings.Replace(doc, `"assetId":"tank"`, `"assetId":"`+id+`"`, 1)
-		if _, err := sceneAssets([]byte(bad)); err == nil || !strings.Contains(err.Error(), "pump1") {
+		if _, err := sceneAssets([]byte(bad), 1); err == nil || !strings.Contains(err.Error(), "pump1") {
 			t.Errorf("应定位非法对象: %s, %v", bad, err)
 		}
 	}

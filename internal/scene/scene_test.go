@@ -14,7 +14,7 @@ func writeScene(t *testing.T, root, id, name string) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatalf("建目录失败: %v", err)
 	}
-	meta := fmt.Sprintf(`{"id":%q,"name":%q,"twinCount":2,"createdAt":"2026-12-16 19:21:38","updatedAt":"2026-12-16 21:12:32"}`, id, name)
+	meta := fmt.Sprintf(`{"id":%q,"revision":1,"name":%q,"twinCount":2,"createdAt":"2026-12-16 19:21:38","updatedAt":"2026-12-16 21:12:32"}`, id, name)
 	if err := os.WriteFile(filepath.Join(dir, "meta.json"), []byte(meta), 0o644); err != nil {
 		t.Fatalf("写 meta.json 失败: %v", err)
 	}
@@ -36,7 +36,7 @@ func writeScene(t *testing.T, root, id, name string) {
     }
   ]
 }`
-	if err := os.WriteFile(filepath.Join(dir, "scene.json"), []byte(doc), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, RevisionFile(1)), []byte(doc), 0o644); err != nil {
 		t.Fatalf("写 scene.json 失败: %v", err)
 	}
 }

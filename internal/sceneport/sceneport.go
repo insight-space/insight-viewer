@@ -50,10 +50,6 @@ func NewService(dataRoot string) *Service {
 	return &Service{dataRoot: dataRoot}
 }
 
-func (s *Service) SetDataRoot(dataRoot string) {
-	s.dataRoot = dataRoot
-}
-
 // 场景、模型 ID 与文件名各占一个路径段，避免 Windows 路径别名。
 func validPart(s string) bool {
 	return utf8.ValidString(s) && filepath.IsLocal(s) && !strings.ContainsAny(s, "/\\:\x00") &&
@@ -65,18 +61,15 @@ func validID(id string) bool {
 	return validPart(id) && !strings.Contains(id, "..")
 }
 
-func sceneName(data []byte, sceneID string) (string, error) {
-	var meta *struct{ ID, Name string }
+func sceneMeta(data []byte, sceneID string) (scene.SceneMeta, error) {
+	var meta scene.SceneMeta
 	if err := json.Unmarshal(data, &meta); err != nil {
-		return "", fmt.Errorf("解析 meta.json: %w", err)
+		return meta, fmt.Errorf("解析 meta.json: %w", err)
 	}
-	if meta == nil || meta.ID != "" && meta.ID != sceneID {
-		return "", fmt.Errorf("meta.json 与场景 ID %q 不符", sceneID)
+	if meta.ID != sceneID || meta.Revision < 1 {
+		return meta, fmt.Errorf("meta.json 的场景 ID 或修订无效: %q", sceneID)
 	}
-	if meta.Name == "" {
-		return sceneID, nil
-	}
-	return meta.Name, nil
+	return meta, nil
 }
 
 type assetRef struct {
@@ -85,10 +78,13 @@ type assetRef struct {
 }
 
 // 按首次引用去重，保留对象信息供导出和导入报错。流动组件由前端构造。
-func sceneAssets(data []byte) ([]assetRef, error) {
+func sceneAssets(data []byte, revision int) ([]assetRef, error) {
 	doc, err := scene.Parse(data)
 	if err != nil {
 		return nil, err
+	}
+	if doc.Revision != revision {
+		return nil, fmt.Errorf("场景修订不一致: meta.json %d, scene.json %d", revision, doc.Revision)
 	}
 	seen := map[string]bool{}
 	var refs []assetRef

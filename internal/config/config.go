@@ -192,19 +192,33 @@ func yamlValue(content, key string) string {
 	return ""
 }
 
-// parseScalar 清理标量值：去注释、去引号、去空白（单引号内的 '' 转义还原为 '）
+// parseScalar 识别引号外的注释，保留路径内的 # 和转义单引号。
 func parseScalar(val string) string {
 	val = strings.TrimSpace(val)
-	if i := strings.Index(val, "#"); i >= 0 {
-		val = strings.TrimSpace(val[:i])
+	if len(val) == 0 {
+		return ""
 	}
-	if len(val) >= 2 {
-		if q := val[0]; (q == '"' || q == '\'') && val[len(val)-1] == q {
-			val = val[1 : len(val)-1]
-			if q == '\'' {
-				val = strings.ReplaceAll(val, "''", "'")
+	quote := val[0]
+	if quote != '\'' && quote != '"' {
+		for i, c := range val {
+			if c == '#' && (i == 0 || val[i-1] == ' ' || val[i-1] == '\t') {
+				return strings.TrimSpace(val[:i])
 			}
 		}
+		return val
+	}
+	for i := 1; i < len(val); i++ {
+		if val[i] != quote {
+			continue
+		}
+		if quote == '"' {
+			return val[1:i]
+		}
+		if i+1 < len(val) && val[i+1] == '\'' {
+			i++
+			continue
+		}
+		return strings.ReplaceAll(val[1:i], "''", "'")
 	}
 	return val
 }
