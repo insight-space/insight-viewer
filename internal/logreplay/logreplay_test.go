@@ -5,6 +5,7 @@ import (
 	"math"
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -164,51 +165,227 @@ func TestPlaybackAdvance(t *testing.T) {
 	t.Fatal("3000 倍速 200 拍未结束")
 }
 
-func TestLoopReplay(t *testing.T) {
-	s := NewService(func(string, any) {}, nil)
-	if _, err := s.DemoFeed(); err != nil {
-		t.Fatal(err)
+// 《企业离线交付验收手册》§2 样例 A，六条记录跨两个自然分钟。
+const sampleStart = 1800000000
+
+func sampleReplay(t *testing.T) *Service {
+	t.Helper()
+	const data = `{"time":1800000000,"queryNo":"Q1","channel":"XUNFENG","product":"TRACK_QUERY","cacheHit":false,"status":"SUCCESS","responseTime":1600,"amount":1.25,"customerId":1}
+{"time":1800000001,"queryNo":"Q2","channel":"XUNFENG","product":"TRACK_QUERY","cacheHit":true,"status":"SUCCESS","responseTime":80,"amount":0.25,"customerId":2}
+{"time":1800000002,"queryNo":"Q3","channel":"FEIYU","product":"TRACK_QUERY","cacheHit":false,"status":"FAILED","responseTime":1200,"amount":0,"customerId":1}
+{"time":1800000003,"queryNo":"Q4","channel":"SELF","product":"TRACK_QUERY","cacheHit":false,"status":"TIMEOUT","responseTime":4000,"amount":0,"customerId":1}
+{"time":1800000060,"queryNo":"Q5","channel":"QIANLI","product":"TRACK_QUERY","cacheHit":false,"status":"PENDING","responseTime":0,"amount":0,"customerId":2}
+{"time":1800000061,"queryNo":"Q6","channel":"LANJING","product":"TRACK_QUERY","cacheHit":true,"status":"SUCCESS","responseTime":200,"amount":2.50,"customerId":2}`
+	events, skipped, err := Parse([]byte(data))
+	if err != nil || skipped != 0 || len(events) != 6 {
+		t.Fatalf("样例 A 解析异常: %v，跳过 %d 行，解析 %d 行", err, skipped, len(events))
 	}
+	s := NewService(func(string, any) {}, nil)
+	s.setFeed(events, 0, "sample-A")
+	return s
+}
+
+func TestSampleTime(t *testing.T) {
+	for _, tc := range []struct {
+		speed   float64
+		ticks   int
+		seconds int64
+		index   int
+		cents   int64
+	}{
+		{1, 30, 3, 4, 150},
+		{1, 610, 61, 6, 400},
+		{300, 3, 61, 6, 400},
+		{maxSpeed, 1, 61, 6, 400},
+	} {
+		t.Run(fmt.Sprintf("%gx_%d", tc.speed, tc.ticks), func(t *testing.T) {
+			s := sampleReplay(t)
+			s.SetSpeed(tc.speed)
+			s.playing = true
+			var p *TickPayload
+			for range tc.ticks {
+				p = s.advance()
+				if p == nil {
+					t.Fatal("提前结束")
+				}
+			}
+			st := s.GetState()
+			if p.VirtualTime != sampleStart+tc.seconds || p.Index != tc.index || p.Done != (tc.index == 6) ||
+				st.VirtualTime != p.VirtualTime || st.Index != p.Index || st.Playing != p.Playing || st.Done != p.Done ||
+				st.Generation != p.Generation {
+				t.Fatalf("预期 +%ds %d 条，末拍 +%ds %d 条，状态 +%ds %d 条", tc.seconds, tc.index,
+					p.VirtualTime-sampleStart, p.Index, st.VirtualTime-sampleStart, st.Index)
+			}
+			if st.Stats == nil || st.Stats.Total != tc.index || st.Stats.AmountCents != tc.cents {
+				t.Fatalf("预期 %d 条 %d 分，实际 %+v", tc.index, tc.cents, st.Stats)
+			}
+			if tc.index == 6 && (st.Stats.Success != 3 || st.Stats.Fail != 2 || st.Stats.Pending != 1 ||
+				st.Stats.Cache != 2 || !reflect.DeepEqual(st.Stats.Minutes, []MinuteCount{{30000000, 4}, {30000001, 2}})) {
+				t.Fatalf("样例 A 末尾累计统计异常: %+v", st.Stats)
+			}
+		})
+	}
+}
+
+func TestSeekResumeAndRestart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := sampleReplay(t)
+		defer s.Unload()
+		s.SetSpeed(1)
+		start := func() State {
+			t.Helper()
+			st, err := s.Start()
+			if err != nil || !st.Playing || st.Stats == nil || st.Stats.Total != st.Index {
+				t.Fatalf("开始回放状态异常: %+v，错误 %v", st, err)
+			}
+			synctest.Wait()
+			return st
+		}
+		step := func(d time.Duration) {
+			time.Sleep(d)
+			synctest.Wait()
+		}
+		initial := start()
+		step(1500 * time.Millisecond)
+		paused := s.Pause()
+		step(time.Second)
+		if paused.Playing || paused.Index != 2 || paused.Generation <= initial.Generation || !reflect.DeepEqual(paused, s.GetState()) {
+			t.Fatalf("暂停未保留快照: %+v", paused)
+		}
+		resumed := start()
+		if resumed.Index != paused.Index || resumed.Generation <= paused.Generation || !reflect.DeepEqual(resumed.Stats, paused.Stats) {
+			t.Fatalf("继续回放丢失进度: %+v", resumed)
+		}
+		step(1500 * time.Millisecond)
+		if st := s.GetState(); st.Index != 4 || st.VirtualTime != sampleStart+3 || st.Stats.AmountCents != 150 {
+			t.Fatalf("继续回放应到第 3 秒: %+v", st)
+		}
+		generation := resumed.Generation
+		for _, tc := range []struct {
+			seconds int64
+			index   int
+			cents   int64
+		}{{60, 5, 150}, {3, 4, 150}, {0, 1, 125}, {61, 6, 400}} {
+			st := s.Seek(float64(tc.seconds) / 61)
+			step(time.Second)
+			if st.Playing || st.Done != (tc.index == 6) || st.Generation <= generation || st.Index != tc.index || st.VirtualTime != sampleStart+tc.seconds ||
+				st.Stats.Total != tc.index || st.Stats.AmountCents != tc.cents || !reflect.DeepEqual(st, s.GetState()) {
+				t.Fatalf("跳转至第 %d 秒的快照异常: %+v", tc.seconds, st)
+			}
+			generation = st.Generation
+		}
+		if st := start(); st.Generation <= generation || st.Done || st.Index != 0 || st.VirtualTime != sampleStart || st.Stats.Total != 0 || st.Stats.AmountCents != 0 {
+			t.Fatalf("从末尾重播应清空统计: %+v", st)
+		}
+		step(tickInterval)
+		if st := s.GetState(); st.Index != 1 || st.Stats.AmountCents != 125 {
+			t.Fatalf("重播首拍应仅含 Q1: %+v", st)
+		}
+	})
+}
+
+func TestStoppedTickerCannotAdvanceNewPlayback(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := sampleReplay(t)
+		defer s.Unload()
+		// 阻塞推送使时钟和停止信号同时就绪，反复切换以覆盖 select 的两条路径。
+		for i := range 32 {
+			s.Seek(0)
+			s.SetSpeed(10)
+			first := make(chan TickPayload)
+			release := make(chan struct{})
+			emitted := 0
+			s.emit = func(_ string, data any) {
+				emitted++
+				if emitted == 1 {
+					first <- data.(TickPayload)
+					<-release
+				}
+			}
+			st, err := s.Start()
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := <-first
+			time.Sleep(tickInterval)
+			var stopped State
+			if i%2 == 0 {
+				stopped = s.Pause()
+			} else {
+				if _, err := s.DemoFeed(); err != nil {
+					close(release)
+					t.Fatal(err)
+				}
+				stopped = s.GetState()
+			}
+			resumed, err := s.Start()
+			close(release)
+			synctest.Wait()
+			if err != nil || p.Generation != st.Generation || stopped.Playing || stopped.Generation <= p.Generation || resumed.Generation <= stopped.Generation {
+				t.Fatalf("播放段编号异常: %d → %d → %d，错误 %v", st.Generation, stopped.Generation, resumed.Generation, err)
+			}
+			if got := s.GetState(); emitted != 1 || !reflect.DeepEqual(got, resumed) {
+				t.Fatalf("旧时钟在继续播放后又推进了一拍: 收到 %d 拍，游标 %d → %d", emitted, resumed.Index, got.Index)
+			}
+		}
+		before := s.GetState()
+		s.Unload()
+		if st := s.GetState(); st.Generation <= before.Generation || st.Playing || st.Done || st.Feed != nil || st.Stats.Total != 0 {
+			t.Fatalf("卸载后仍有回放状态: %+v", st)
+		}
+	})
+}
+
+func TestSameSecondLoop(t *testing.T) {
+	s := NewService(nil, nil)
+	s.setFeed([]LogEvent{{Time: sampleStart}, {Time: sampleStart}}, 0, "same-second")
+	s.SetLoop(true)
+	s.SetSpeed(maxSpeed)
+	s.playing = true
+	for i := range 3 {
+		p := s.advance()
+		if p == nil || p.Index != 2 || p.Stats.Total != 2 || p.VirtualTime != sampleStart ||
+			p.Done || !p.Playing || p.Looped != (i != 0) {
+			t.Fatalf("同秒记录第 %d 轮异常: %+v", i+1, p)
+		}
+	}
+	if st := s.Seek(0); st.Playing || st.Index != 2 || st.Stats.Total != 2 {
+		t.Fatalf("跳转到起点应包括全部同秒记录: %+v", st)
+	}
+}
+
+func TestLoopReplay(t *testing.T) {
+	s := sampleReplay(t)
+	s.SetSpeed(300)
 	if st := s.SetLoop(true); !st.Loop {
 		t.Fatal("SetLoop 未生效")
 	}
-	s.SetSpeed(3000)
-	s.mu.Lock()
 	s.playing = true
-	s.mu.Unlock()
-	// 推进至结束：循环模式下应回绕（idx 归零、playing 保持、looped 标记）
-	var last *TickPayload
-	for i := 0; i < 200; i++ {
-		p := s.advance()
-		if p == nil {
-			t.Fatal("循环模式 advance 不应返回 nil")
+	generation := s.GetState().Generation
+	for round := 1; round <= 3; round++ {
+		first := 0
+		for i, index := range []int{4, 5, 6} {
+			p := s.advance()
+			wantTime := sampleStart + []int64{30, 60, 61}[i]
+			if p == nil || p.Index != index || p.VirtualTime != wantTime || !p.Playing || p.Done || p.Looped != (round > 1 && i == 0) {
+				t.Fatalf("第 %d 轮第 %d 拍应到 %d 共 %d 条，实际 %+v", round, i+1, wantTime, index, p)
+			}
+			st := s.GetState()
+			if st.Index != index || !st.Playing || st.Done || st.VirtualTime != p.VirtualTime || st.Generation != generation || p.Generation != generation {
+				t.Fatalf("循环状态异常: %+v", st)
+			}
+			if !reflect.DeepEqual(p.Events, s.events[first:index]) || !reflect.DeepEqual(p.Stats, summarize(s.events[first:index])) ||
+				!reflect.DeepEqual(*st.Stats, summarize(s.events[:index])) {
+				t.Fatalf("第 %d 轮第 %d 拍的增量或累计统计异常: %+v / %+v", round, i+1, p.Stats, st.Stats)
+			}
+			first = index
 		}
-		if p.Looped {
-			last = p
-			break
-		}
+		generation++
 	}
-	if last == nil {
-		t.Fatal("3000 倍速 200 拍未触发回绕")
-	}
-	if last.Index != 0 || last.Done || !last.Playing {
-		t.Fatalf("回绕拍状态异常: %+v", last)
-	}
-	if st := s.GetState(); !st.Playing || st.Index != 0 {
-		t.Fatalf("回绕后状态异常: %+v", st)
-	}
-	// 关循环后放完应自然结束
 	s.SetLoop(false)
-	for i := 0; i < 200; i++ {
-		p := s.advance()
-		if p == nil {
-			t.Fatal("playing 状态下 advance 不应返回 nil")
-		}
-		if p.Done {
-			return
-		}
+	if p := s.advance(); p == nil || !p.Done || p.Playing || p.Looped || p.Stats.Total != 0 {
+		t.Fatalf("轮末关闭循环后应结束且不重复事件: %+v", p)
 	}
-	t.Fatal("关闭循环后 200 拍未结束")
 }
 
 func TestSeekAndSample(t *testing.T) {
@@ -353,8 +530,8 @@ func TestBurstStatsAcrossTicks(t *testing.T) {
 	if st := s.Seek(0.5); st.Index != 1805 || !reflect.DeepEqual(st.Stats, &first) {
 		t.Fatalf("跳转后应返回游标前的全量统计，游标 %d，实际 %+v", st.Index, st.Stats)
 	}
-	if s.GetState().Stats != nil {
-		t.Fatal("普通状态不应附带跳转统计")
+	if st := s.GetState(); !reflect.DeepEqual(st.Stats, &first) {
+		t.Fatalf("GetState 应与 Seek 返回相同的全量统计，实际 %+v", st.Stats)
 	}
 }
 
@@ -367,7 +544,7 @@ func TestPauseSeekKeepState(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := s.Seek(0.25)
-	if st.Index == 0 || st.Index >= st.Total {
+	if st.Playing || st.Index == 0 || st.Index >= st.Total {
 		t.Fatalf("Seek(0.25) 后游标异常: %+v", st)
 	}
 	paused := s.Pause()

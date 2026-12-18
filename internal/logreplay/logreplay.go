@@ -47,7 +47,7 @@ type MinuteCount struct {
 	Count  int   `json:"count"`
 }
 
-// BatchStats 按完整事件统计。每拍返回增量，Seek 返回截至游标的累计值。
+// BatchStats 按完整事件统计。每拍返回增量，状态快照返回截至游标的累计值。
 type BatchStats struct {
 	Total       int            `json:"total"`
 	Success     int            `json:"success"`
@@ -62,18 +62,21 @@ type BatchStats struct {
 
 // State 回放状态（前端进度条/控件数据源）
 type State struct {
+	Generation  uint64      `json:"generation"` // 只接收当前播放段或新一轮的事件
 	Playing     bool        `json:"playing"`
+	Done        bool        `json:"done"`
 	Speed       float64     `json:"speed"`
 	Loop        bool        `json:"loop"`
 	VirtualTime int64       `json:"virtualTime"`
 	Index       int         `json:"index"`
 	Total       int         `json:"total"`
 	Feed        *FeedInfo   `json:"feed,omitempty"`
-	Stats       *BatchStats `json:"stats,omitempty"` // 仅 Seek 返回
+	Stats       *BatchStats `json:"stats,omitempty"` // SetSpeed、SetLoop 省略
 }
 
 // TickPayload 推给前端的事件批量（100ms 一批；超量采样防洪水）
 type TickPayload struct {
+	Generation  uint64     `json:"generation"`
 	Stats       BatchStats `json:"stats"`  // 本拍全量增量，空拍为零
 	Events      []LogEvent `json:"events"` // 动画样本
 	VirtualTime int64      `json:"virtualTime"`
@@ -81,7 +84,7 @@ type TickPayload struct {
 	Total       int        `json:"total"`
 	Playing     bool       `json:"playing"`
 	Done        bool       `json:"done"`
-	Looped      bool       `json:"looped,omitempty"` // 循环回绕拍：本拍起回到时间轴起点
+	Looped      bool       `json:"looped,omitempty"` // 仅新一轮首拍
 }
 
 // Emitter 事件推送（main 注入 win.EmitEvent）；FilePicker 原生文件选择（注入 app.Dialog）
@@ -92,25 +95,27 @@ type FilePicker func(title string) (string, error)
 const EventTick = "logreplay:tick"
 
 const (
-	defaultSpeed = 300.0 // 默认 300 倍速（8 小时日志约 96 秒放完）
-	maxSpeed     = 10000.0
-	tickInterval = 100 * time.Millisecond
-	maxBatch     = 300 // 单批事件上限，超限均匀采样
+	defaultSpeed    = 300.0 // 默认 300 倍速（8 小时日志约 96 秒放完）
+	maxSpeed        = 10000.0
+	tickInterval    = 100 * time.Millisecond
+	microsPerSecond = int64(time.Second / time.Microsecond)
+	maxBatch        = 300 // 单批事件上限，超限均匀采样
 )
 
 // Service 日志回放服务（wails 绑定暴露 LoadFile/DemoFeed/PickFile/Start/Pause/SetSpeed/SetLoop/Seek/GetState/Unload）
 type Service struct {
-	mu      sync.Mutex
-	emit    Emitter
-	pick    FilePicker
-	events  []LogEvent
-	info    *FeedInfo
-	playing bool
-	speed   float64
-	loop    bool
-	idx     int     // 下一待发事件下标
-	vtime   float64 // 虚拟时间（unix 秒，浮点推进）
-	stopped chan struct{}
+	mu            sync.Mutex
+	emit          Emitter
+	pick          FilePicker
+	events        []LogEvent
+	info          *FeedInfo
+	playing       bool
+	speed         float64
+	loop          bool
+	idx           int   // 下一待发事件下标
+	elapsedMicros int64 // 相对起点累计，避免对 Unix 秒反复加浮点数造成漂移
+	generation    uint64
+	stopped       chan struct{}
 }
 
 // NewService 建立回放服务。emit/pick 由 main 注入（wails 窗口事件与原生对话框）。
@@ -137,7 +142,6 @@ func (s *Service) LoadFile(path string) (*FeedInfo, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.stopLocked()
 	s.setFeed(events, skipped, filepath.Base(path))
 	return s.info, nil
 }
@@ -147,7 +151,6 @@ func (s *Service) DemoFeed() (*FeedInfo, error) {
 	events := demoEvents()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.stopLocked()
 	s.setFeed(events, 0, "demo")
 	return s.info, nil
 }
@@ -165,23 +168,26 @@ func (s *Service) Start() (State, error) {
 		return State{}, fmt.Errorf("未加载日志")
 	}
 	if !s.playing {
-		if s.idx >= len(s.events) && s.vtime >= float64(s.info.EndTime) {
-			s.vtime = float64(s.info.StartTime) // 已到尾则从头
-			s.idx = 0
+		if s.idx == len(s.events) {
+			s.idx, s.elapsedMicros = 0, 0
 		}
+		s.generation++
 		s.playing = true
 		s.stopped = make(chan struct{})
 		go s.run(s.stopped)
 	}
-	return s.stateLocked(), nil
+	return s.snapshotLocked(), nil
 }
 
 // Pause 暂停回放（保留进度）。
 func (s *Service) Pause() State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.stopLocked()
-	return s.stateLocked()
+	if s.playing {
+		s.stopLocked()
+		s.generation++
+	}
+	return s.snapshotLocked()
 }
 
 // SetSpeed 设置回放倍速（0.1~10000，钳位）。
@@ -206,34 +212,34 @@ func (s *Service) SetLoop(loop bool) State {
 	return s.stateLocked()
 }
 
-// Seek 按进度比例 0..1 跳转虚拟时间与事件游标。
+// Seek 暂停并按进度比例 0..1 跳转，快照包含目标秒的所有事件。
 func (s *Service) Seek(frac float64) State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.stopLocked()
+	s.generation++
 	if s.info == nil {
-		return State{}
+		return s.snapshotLocked()
 	}
-	if frac < 0 {
+	if frac < 0 || math.IsNaN(frac) {
 		frac = 0
 	}
 	if frac > 1 {
 		frac = 1
 	}
-	s.vtime = float64(s.info.StartTime) + frac*float64(s.info.EndTime-s.info.StartTime)
+	s.elapsedMicros = int64(math.Round(frac * float64(s.spanMicros())))
+	target := s.virtualTimeLocked()
 	s.idx = sort.Search(len(s.events), func(i int) bool {
-		return float64(s.events[i].Time) > s.vtime
+		return s.events[i].Time > target
 	})
-	st := s.stateLocked()
-	stats := summarize(s.events[:s.idx])
-	st.Stats = &stats
-	return st
+	return s.snapshotLocked()
 }
 
 // GetState 当前回放状态。
 func (s *Service) GetState() State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.stateLocked()
+	return s.snapshotLocked()
 }
 
 // Snapshot 返回当前已加载事件的时间升序副本。
@@ -250,10 +256,11 @@ func (s *Service) Unload() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.stopLocked()
-	s.events, s.info, s.idx, s.vtime = nil, nil, 0, 0
+	s.generation++
+	s.events, s.info, s.idx, s.elapsedMicros = nil, nil, 0, 0
 }
 
-// run 回放循环：仅播放期存活；Pause/Unload/Seek(停) 关闭 stopped 退出。
+// run 回放循环：仅播放期存活；Pause/Unload/Seek 关闭 stopped 退出。
 func (s *Service) run(stopped chan struct{}) {
 	ticker := time.NewTicker(tickInterval)
 	defer ticker.Stop()
@@ -262,7 +269,14 @@ func (s *Service) run(stopped chan struct{}) {
 		case <-stopped:
 			return
 		case <-ticker.C:
+			// 停止信号和时钟可能同时就绪。持锁核对归属，避免旧时钟推进新播放段。
+			s.mu.Lock()
+			if stopped != s.stopped {
+				s.mu.Unlock()
+				return
+			}
 			payload := s.advance()
+			s.mu.Unlock()
 			if payload == nil {
 				return
 			}
@@ -271,48 +285,40 @@ func (s *Service) run(stopped chan struct{}) {
 	}
 }
 
-// advance 推进一拍（tickInterval × speed），收集区间事件并打包；回放自然结束返回 Done。
+// advance 推进一拍（tickInterval × speed），收集区间事件并打包。调用方持锁。
 func (s *Service) advance() *TickPayload {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if !s.playing {
 		return nil
 	}
-	s.vtime += tickInterval.Seconds() * s.speed
-	n := 0
-	for s.idx+n < len(s.events) && float64(s.events[s.idx+n].Time) <= s.vtime {
-		n++
+	// 末拍完整保留在上一轮，下一拍才换轮，不继承上轮越过终点的时间。
+	looped := s.loop && s.idx == len(s.events)
+	if looped {
+		s.idx, s.elapsedMicros = 0, 0
+		s.generation++
 	}
-	batch := s.events[s.idx : s.idx+n]
-	s.idx += n
-	p := &TickPayload{
+	step := int64(math.Round(float64(tickInterval.Microseconds()) * s.speed))
+	s.elapsedMicros = min(s.elapsedMicros+step, s.spanMicros())
+	target := s.virtualTimeLocked()
+	first := s.idx
+	for s.idx < len(s.events) && s.events[s.idx].Time <= target {
+		s.idx++
+	}
+	if s.idx == len(s.events) && !s.loop {
+		s.stopLocked()
+	}
+	batch := s.events[first:s.idx]
+	st := s.stateLocked()
+	return &TickPayload{
+		Generation:  st.Generation,
 		Stats:       summarize(batch),
 		Events:      sample(batch, maxBatch),
-		VirtualTime: int64(s.vtime),
-		Index:       s.idx,
-		Total:       len(s.events),
-		Playing:     true,
+		VirtualTime: st.VirtualTime,
+		Index:       st.Index,
+		Total:       st.Total,
+		Playing:     st.Playing,
+		Done:        st.Done,
+		Looped:      looped,
 	}
-	if s.idx >= len(s.events) && s.vtime >= float64(s.info.EndTime) {
-		if s.loop {
-			// 循环回绕：本拍起回到时间轴起点继续（回绕批携带 looped 标记供前端重置统计）
-			overflow := s.vtime - float64(s.info.EndTime)
-			s.vtime = float64(s.info.StartTime) + overflow
-			s.idx = 0
-			p.VirtualTime = int64(s.vtime)
-			p.Index = 0
-			p.Looped = true
-			return p
-		}
-		s.vtime = float64(s.info.EndTime)
-		s.playing = false
-		p.Playing, p.Done = false, true
-		if s.stopped != nil {
-			close(s.stopped)
-			s.stopped = nil
-		}
-	}
-	return p
 }
 
 // stopLocked 停止回放循环（playing=false，进度保留）。调用方持锁。
@@ -324,26 +330,45 @@ func (s *Service) stopLocked() {
 	s.playing = false
 }
 
-// stateLocked 状态快照。调用方持锁。
+func (s *Service) spanMicros() int64 {
+	return (s.info.EndTime - s.info.StartTime) * microsPerSecond
+}
+
+func (s *Service) virtualTimeLocked() int64 {
+	if s.info == nil {
+		return 0
+	}
+	return s.info.StartTime + s.elapsedMicros/microsPerSecond
+}
+
+// stateLocked 仅获取游标和控制状态，每拍无需重算累计统计。调用方持锁。
 func (s *Service) stateLocked() State {
-	st := State{
+	return State{
+		Generation:  s.generation,
 		Playing:     s.playing,
+		Done:        !s.playing && s.info != nil && s.idx == len(s.events),
 		Speed:       s.speed,
 		Loop:        s.loop,
-		VirtualTime: int64(s.vtime),
+		VirtualTime: s.virtualTimeLocked(),
 		Index:       s.idx,
 		Total:       len(s.events),
 		Feed:        s.info,
 	}
-	if st.Feed == nil {
-		st.Total = 0
-	}
+}
+
+// snapshotLocked 在同一把锁下取得游标和该游标之前的完整统计。
+func (s *Service) snapshotLocked() State {
+	st := s.stateLocked()
+	stats := summarize(s.events[:s.idx])
+	st.Stats = &stats
 	return st
 }
 
 // setFeed 装载事件（已按时间升序）。调用方持锁。
 func (s *Service) setFeed(events []LogEvent, skipped int, source string) {
-	s.events, s.idx, s.vtime = events, 0, float64(events[0].Time)
+	s.stopLocked()
+	s.generation++
+	s.events, s.idx, s.elapsedMicros = events, 0, 0
 	s.info = &FeedInfo{
 		Count:     len(events),
 		StartTime: events[0].Time,

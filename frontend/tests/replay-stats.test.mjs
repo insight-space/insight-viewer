@@ -14,30 +14,48 @@ const server = await createServer({
     name: 'stub-desktop',
     enforce: 'pre',
     resolveId(id) {
-      if (id.startsWith('../bindings/') || id === './viewer/Viewer3D' || id.endsWith('/WindowControls.vue')) return '\0desktop'
+      if (id.startsWith('../bindings/') || id === './viewer/Viewer3D' || id.endsWith('/WindowControls.vue') || id === 'virtual:desktop') return '\0desktop'
     },
     load(id) {
-      if (id === '\0desktop') return 'export const Viewer3D = {}, ToggleFullscreen = () => {}; export default { render: () => null }'
+      if (id === '\0desktop') return `
+        export const Viewer3D = {}, ToggleFullscreen = () => {}
+        export const api = {}
+        export const Start = () => api.start(), Pause = () => api.pause(), Seek = f => api.seek(f)
+        export const Unload = () => api.unload(), Get = id => api.get(id), GetState = () => api.state()
+        export default { render: () => null }
+      `
     }
   }]
 })
 after(() => server.close())
 const { default: App } = await server.ssrLoadModule('/src/App.vue')
+const { api } = await server.ssrLoadModule('virtual:desktop')
+const base = 1800000000
+const feed = { source: 'sample-A.jsonl', count: 6, startTime: base, endTime: base + 61 }
 
-async function replay(batches) {
+async function replay(batches, actions) {
   const charts = {}
   const samples = []
   const html = await renderToString(h({
     ...App,
-    setup(props, context) {
+    async setup(props, context) {
       const app = App.setup(props, context)
-      app.viewer = { feedPackets: events => samples.push(events.length) }
+      app.feedInfo.value = feed
+      app.playing.value = true
+      app.viewer = {
+        feedPackets: events => samples.push(events.length),
+        clearPackets: () => { samples.length = 0 },
+        setPacketsPaused: paused => { app.viewer.paused = paused }
+      }
       for (const ref of ['pieRef', 'gaugeRef', 'trendRef', 'custRef']) {
         app[ref].value = { setOption: opt => { charts[ref] = opt.series[0] } }
       }
-      for (const { stats, events } of batches) {
-        app.onBatch({ stats, events, virtualTime: 1800000000, index: stats.total, total: stats.total, playing: true, done: false })
+      let index = 0
+      for (const { stats, events, ...rest } of batches) {
+        index += stats.total
+        app.onBatch({ stats, events, generation: 0, virtualTime: base, index, total: index, playing: true, done: false, ...rest })
       }
+      if (actions) await actions(app)
       app.updateCharts()
       return app
     }
@@ -84,4 +102,125 @@ test('跨批合并同一分钟，处理中与失败单列，动画样本不参�
   assert.deepEqual(charts.gaugeRef.data, [{ value: 0.3 }])
   assert.deepEqual(charts.trendRef.data, [303, 2])
   assert.deepEqual(charts.custRef.data, [2, 303])
+})
+
+function snapshot(generation, seconds, n, playing = false) {
+  return { generation, virtualTime: base + seconds, index: n, total: 6, playing, done: !playing && n === 6,
+    feed, speed: 1, loop: false, stats: burst(n).stats }
+}
+
+test('暂停、跳转和继续同步时间进度、查询游标和快照，忽略延迟到达的旧拍', async () => {
+  api.pause = () => snapshot(1, 3, 4)
+  api.seek = frac => frac === 1 ? snapshot(2, 61, 6) : snapshot(3, 3, 4)
+  api.start = () => snapshot(4, 3, 4, true)
+  const { text } = await replay([burst(1)], async app => {
+    await app.onToggle()
+    assert.equal(app.playing.value, false)
+    assert.equal(app.viewer.paused, true)
+    assert.equal(app.indexText.value, '4/6')
+    assert.equal(app.progress.value, 3 / 61)
+    assert.equal(app.kpi.value.total, 4)
+    await app.onSeek(1)
+    assert.equal(app.done.value, true)
+    assert.equal(app.progress.value, 1)
+    await app.onSeek(3 / 61)
+    assert.equal(app.done.value, false)
+    assert.equal(app.tickerEvents.value.length, 0)
+    await app.onToggle()
+    assert.equal(app.playing.value, true)
+    assert.equal(app.viewer.paused, false)
+    app.onBatch({ ...snapshot(0, 61, 6), ...burst(2) })
+    assert.equal(app.progress.value, 3 / 61)
+  })
+  assert.match(text, /总查询 4 /)
+  assert.match(text, /4\/6 /)
+})
+
+test('三轮循环尾拍完整，下一轮首拍清旧样本再累计，重播从零开始', async () => {
+  api.start = () => snapshot(3, 0, 0, true)
+  const { samples } = await replay([], async app => {
+    for (let i = 0; i < 3; i++) {
+      app.onBatch({ ...snapshot(i, 3, 4, true), ...burst(4), looped: i > 0 })
+      assert.equal(app.kpi.value.total, 4)
+      assert.equal(app.tickerEvents.value.length, 4)
+      const tail = { ...snapshot(i, 61, 6, i !== 2), ...burst(2) }
+      app.onBatch(tail)
+      app.onBatch(tail)
+      assert.equal(app.kpi.value.total, 6)
+      assert.equal(app.kpi.value.amountCents, 600)
+      assert.equal(app.progress.value, 1)
+    }
+    await app.onToggle()
+    assert.equal(app.kpi.value.total, 0)
+    assert.equal(app.progress.value, 0)
+    assert.equal(app.indexText.value, '0/6')
+  })
+  assert.deepEqual(samples, [])
+})
+
+test('连续拖动只应用最后的时间，切场景使未返回的跳转和旧拍失效', async () => {
+  const seeks = []
+  api.seek = f => {
+    seeks.push(f)
+    return snapshot(1, 3, 4)
+  }
+  let unloaded = false
+  api.unload = () => { unloaded = true }
+  api.get = () => { throw new Error('新场景未就绪') }
+  await replay([burst(2)], async app => {
+    await Promise.all([app.onSeek(1), app.onSeek(0), app.onSeek(3 / 61)])
+    assert.deepEqual(seeks, [3 / 61])
+    assert.equal(app.kpi.value.total, 4)
+    let resolveSeek
+    api.seek = () => new Promise(resolve => { resolveSeek = resolve })
+    const pending = app.onSeek(1)
+    await Promise.resolve()
+    const switching = app.switchScene('another')
+    assert.equal(app.feedInfo.value, null)
+    assert.equal(app.indexText.value, '0/0')
+    assert.equal(app.vtimeText.value, '--:--:--')
+    resolveSeek(snapshot(2, 61, 6))
+    await Promise.all([switching, pending])
+    app.onBatch({ ...snapshot(3, 3, 4, true), ...burst(4), looped: true })
+    assert.equal(unloaded, true)
+    assert.equal(app.kpi.value.total, 0)
+    assert.equal(app.tickerEvents.value.length, 0)
+    assert.equal(app.playing.value, false)
+  })
+})
+
+test('切换场景时不把卸载回执当作回放状态，保留倍速和循环设置', async () => {
+  api.unload = () => ({})
+  api.get = () => { throw new Error('新场景未就绪') }
+  await replay([], async app => {
+    app.speed.value = 60
+    app.loop.value = true
+    await app.switchScene('another')
+    assert.equal(app.speed.value, 60)
+    assert.equal(app.loop.value, true)
+  })
+})
+
+test('缺少中间拍时按后端快照补齐，已计入快照的拍不再重复', async () => {
+  api.state = () => snapshot(0, 60, 5, true)
+  const late = { ...snapshot(0, 60, 5, true), ...burst(1) }
+  await replay([burst(1)], async app => {
+    await app.runReplay(() => app.onBatch(late), true)
+    assert.equal(app.kpi.value.total, 5)
+    app.onBatch(late)
+    assert.equal(app.kpi.value.total, 5)
+    assert.equal(app.tickerEvents.value.length, 0)
+  })
+})
+
+test('高倍循环首拍晚于暂停快照时，即使游标相同也清除旧轮样本', async () => {
+  api.pause = () => ({ ...snapshot(2, 61, 6), loop: true })
+  const { samples } = await replay([{ ...snapshot(0, 61, 6, true), ...burst(6) }], async app => {
+    assert.equal(app.tickerEvents.value.length, 6)
+    await app.onPause()
+    app.onBatch({ ...snapshot(1, 61, 6, true), ...burst(6), looped: true })
+    assert.equal(app.kpi.value.total, 6)
+    assert.equal(app.tickerEvents.value.length, 0)
+  })
+  assert.deepEqual(samples, [])
 })

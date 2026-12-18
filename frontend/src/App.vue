@@ -7,7 +7,7 @@ import * as ImportSceneService from '../bindings/insight/viewer/importsceneservi
 import * as LogReplay from '../bindings/insight/viewer/internal/logreplay/service'
 import { ToggleFullscreen } from '../bindings/insight/viewer/windowservice'
 import type { SceneMeta } from '../bindings/insight/viewer/internal/scene/models'
-import type { BatchStats, FeedInfo } from '../bindings/insight/viewer/internal/logreplay/models'
+import type { BatchStats, FeedInfo, State } from '../bindings/insight/viewer/internal/logreplay/models'
 import type { SceneTwin } from './viewer/types'
 import type { PacketEvent } from './viewer/PacketLayer'
 import { Viewer3D } from './viewer/Viewer3D'
@@ -46,6 +46,7 @@ const feedInfo = ref<FeedInfo | null>(null)
 const playing = ref(false)
 const done = ref(false)
 const loop = ref(false)
+const speed = ref(300)
 const progress = ref(0)
 const vtimeText = ref('--:--:--')
 const indexText = ref('0/0')
@@ -58,6 +59,11 @@ const qpmBuckets: [number, number][] = [] // [minuteUnix, count] 事件顺序到
 const customerStat = new Map<string, number>()
 let chartsDirty = false
 let chartFlushTimer: ReturnType<typeof setInterval> | null = null
+let sceneEpoch = 0
+let generation = 0
+let cursorIndex = 0
+let cursorTime = 0
+let replayQueue = Promise.resolve()
 
 // 渠道 → 料仓 twin（联动聚焦用），场景加载后建立
 const channelTwin = new Map<string, string>()
@@ -90,7 +96,7 @@ onMounted(async () => {
   })
   // Go 每 100ms 推送本拍全量统计和有限的可视化样本。
   offTick = Events.On('logreplay:tick', ev => {
-    onBatch(ev.data as TickPayload)
+    void runReplay(() => onBatch(ev.data as TickPayload), true)
   })
   try {
     const list = (await SceneService.List()) ?? []
@@ -106,16 +112,29 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   offTick?.()
+  sceneEpoch++
+  void unloadFeed()
   if (chartFlushTimer) clearInterval(chartFlushTimer)
   viewer?.dispose()
 })
 
 /** 切换场景：重载 twins 并停掉当前回放 */
 async function switchScene(id: string): Promise<void> {
+  const epoch = ++sceneEpoch
+  feedInfo.value = null
+  cursorIndex = cursorTime = 0
+  playing.value = done.value = false
+  progress.value = 0
+  indexText.value = '0/0'
+  vtimeText.value = '--:--:--'
+  resetStats()
   sceneId.value = id
-  localStorage.setItem(SCENE_KEY, id)
   try {
+    await unloadFeed()
+    if (epoch !== sceneEpoch) return
     const detail = await SceneService.Get(id)
+    if (epoch !== sceneEpoch) return
+    localStorage.setItem(SCENE_KEY, id)
     sceneName.value = detail.doc.project || detail.meta.name
     const twins = (detail.doc.twins ?? []) as SceneTwin[]
     channelTwin.clear()
@@ -127,61 +146,63 @@ async function switchScene(id: string): Promise<void> {
       }
     }
     await viewer!.loadScene(twins)
+    if (epoch !== sceneEpoch) return
     viewer!.fitAll()
     if (!chartFlushTimer) initCharts()
-    await LogReplay.Unload()
-    feedInfo.value = null
-    playing.value = false
-    done.value = false
-    progress.value = 0
-    resetStats()
     sceneError.value = ''
   } catch (e) {
-    sceneError.value = '场景加载失败：' + (e as Error).message
+    if (epoch === sceneEpoch) sceneError.value = '场景加载失败：' + (e as Error).message
   }
 }
 
 // ---------- 日志导入（原生对话框 / 演示数据） ----------
 async function pickAndLoad(): Promise<void> {
+  const epoch = sceneEpoch
   try {
     const path = await LogReplay.PickFile()
-    if (!path) return // 用户取消
-    await applyFeed(await LogReplay.LoadFile(path))
+    if (!path || epoch !== sceneEpoch) return
+    await loadFeed(() => LogReplay.LoadFile(path))
   } catch (e) {
     sceneError.value = '日志加载失败：' + (e as Error).message
   }
 }
 
-async function demoFeed(): Promise<void> {
-  try {
-    await applyFeed(await LogReplay.DemoFeed())
-  } catch (e) {
-    sceneError.value = '演示数据失败：' + (e as Error).message
-  }
+function demoFeed(): Promise<void> {
+  return loadFeed(() => LogReplay.DemoFeed())
 }
 
-async function applyFeed(info: FeedInfo): Promise<void> {
-  resetStats()
-  feedInfo.value = info
-  vtimeText.value = fmtTime(info.startTime)
-  await LogReplay.SetSpeed(300)
-  await LogReplay.Start()
+function unloadFeed(): Promise<void> {
+  // Unload 没有回放快照，忽略桌面绑定返回的占位值。
+  return runReplay(async () => { await LogReplay.Unload() })
 }
 
-function resetStats(snapshot?: BatchStats | null): void {
+function loadFeed(load: () => Promise<FeedInfo | null>): Promise<void> {
+  const epoch = sceneEpoch
+  return runReplay(async () => {
+    const info = await load()
+    if (!info || epoch !== sceneEpoch) return
+    sceneError.value = ''
+    return LogReplay.Start()
+  }, true)
+}
+
+function resetStats(snapshot?: BatchStats | null, clearSamples = true): void {
   kpi.value = emptyKpi()
   channelCount.clear()
   qpmBuckets.length = 0
   customerStat.clear()
-  tickerEvents.value = []
-  viewer?.clearPackets()
-  done.value = false
+  if (clearSamples) {
+    tickerEvents.value = []
+    viewer?.clearPackets()
+  }
   if (snapshot) accumulate(snapshot)
+  chartsDirty = false
   updateCharts()
 }
 
 // ---------- 回放批次：3D 脉冲 + 统计增量 ----------
 interface TickPayload {
+  generation: number
   stats: BatchStats
   events?: PacketEvent[] | null
   virtualTime: number
@@ -192,25 +213,63 @@ interface TickPayload {
   looped?: boolean
 }
 
-function onBatch(p: TickPayload): void {
+function displayCursor(p: TickPayload | State): void {
+  generation = p.generation
+  cursorIndex = p.index
+  cursorTime = p.virtualTime
   playing.value = p.playing
   done.value = p.done
-  if (p.looped) {
-    // 循环回绕：尾批脉冲照放（自然消散），累计统计清零重新累计
-    resetStats()
-    viewer?.feedPackets(p.events ?? [])
-  } else {
-    progress.value = p.total > 0 ? p.index / p.total : 0
-    vtimeText.value = fmtTime(p.virtualTime)
-    indexText.value = `${p.index}/${p.total}`
-    if (p.stats.total) {
-      accumulate(p.stats)
-      chartsDirty = true
-    }
-    viewer?.feedPackets(p.events ?? [])
-    if (p.events?.length) {
-      tickerEvents.value = [...p.events.slice(-8), ...tickerEvents.value].slice(0, 8)
-    }
+  const feed = feedInfo.value!
+  const duration = feed.endTime - feed.startTime
+  progress.value = duration > 0 ? (p.virtualTime - feed.startTime) / duration : Number(p.index === p.total)
+  vtimeText.value = fmtTime(p.virtualTime)
+  indexText.value = `${p.index}/${p.total}`
+  viewer?.setPacketsPaused(!p.playing && !p.done)
+}
+
+// 命令与推送共用队列，避免暂停、拖动或载入中的异步回包覆盖新游标。
+function runReplay(work: () => void | Promise<State | void>, clearSamples = false): Promise<void> {
+  const epoch = sceneEpoch
+  replayQueue = replayQueue.then(async () => {
+    if (epoch !== sceneEpoch) return
+    const state = await work()
+    if (!state || epoch !== sceneEpoch || state.generation < generation) return
+    speed.value = state.speed
+    loop.value = state.loop
+    if (!state.feed || !state.stats) return
+    feedInfo.value = state.feed
+    // 单次暂停或继续只增加一代。若还跨过了循环首拍，同一游标也属于另一轮。
+    const missedRound = state.generation > generation + 1
+    resetStats(state.stats, clearSamples || missedRound || state.index < cursorIndex)
+    displayCursor(state)
+  }).catch(e => {
+    if (epoch === sceneEpoch) sceneError.value = '日志回放失败：' + (e as Error).message
+  })
+  return replayQueue
+}
+
+function onBatch(p: TickPayload): Promise<State> | void {
+  if (!feedInfo.value || !playing.value || p.generation < generation) return
+  const newRound = p.generation > generation
+  if (!newRound && (p.virtualTime < cursorTime || p.index < cursorIndex ||
+      (p.index === cursorIndex && p.stats.total > 0))) return
+  // 跨过首拍或中间丢拍时，以后端同一游标的完整快照恢复。
+  if ((newRound && !p.looped) || p.index !== (newRound ? 0 : cursorIndex) + p.stats.total) {
+    return LogReplay.GetState()
+  }
+  if (newRound) resetStats(p.stats)
+  else if (p.stats.total) {
+    accumulate(p.stats)
+    chartsDirty = true
+  }
+  displayCursor(p)
+  if (p.events?.length) {
+    viewer?.feedPackets(p.events)
+    tickerEvents.value = [...p.events.slice(-8), ...tickerEvents.value].slice(0, 8)
+  }
+  if (chartsDirty && p.index === p.total) {
+    chartsDirty = false
+    updateCharts()
   }
 }
 
@@ -403,24 +462,31 @@ function registerTwinNames(twins: SceneTwin[]): void {
 }
 
 // ---------- 回放控制（Go logreplay 绑定） ----------
-async function onToggle(): Promise<void> {
+function onToggle(): void | Promise<void> {
   if (!feedInfo.value) return
-  if (playing.value) await LogReplay.Pause()
-  else await LogReplay.Start()
+  return runReplay(() => playing.value ? LogReplay.Pause() : LogReplay.Start())
 }
 
-async function onSeek(frac: number): Promise<void> {
-  const state = await LogReplay.Seek(frac)
-  resetStats(state.stats)
+function onPause(): void | Promise<void> {
+  if (playing.value) return runReplay(() => LogReplay.Pause())
 }
 
-async function onSpeed(x: number): Promise<void> {
-  await LogReplay.SetSpeed(x)
+let lastSeek = 0
+function onSeek(frac: number): Promise<void> {
+  const request = ++lastSeek
+  return runReplay(async () => {
+    if (request !== lastSeek) return
+    const state = await LogReplay.Seek(frac)
+    return request === lastSeek ? state : undefined
+  }, true)
 }
 
-async function onLoop(v: boolean): Promise<void> {
-  loop.value = v
-  await LogReplay.SetLoop(v)
+function onSpeed(x: number): Promise<void> {
+  return runReplay(() => LogReplay.SetSpeed(x))
+}
+
+function onLoop(v: boolean): Promise<void> {
+  return runReplay(() => LogReplay.SetLoop(v))
 }
 
 /** 沉浸全屏（wails 窗口级，无边框） */
@@ -473,12 +539,15 @@ function toggleFullscreen(): void {
       :playing="playing"
       :done="done"
       :loop="loop"
+      :speed="speed"
+      :duration="feedInfo ? feedInfo.endTime - feedInfo.startTime : 0"
       :progress="progress"
       :vtime-text="vtimeText"
       :index-text="indexText"
       :source="feedInfo?.source ?? ''"
       :loaded="!!feedInfo"
       @toggle="onToggle"
+      @pause="onPause"
       @seek="onSeek"
       @speed="onSpeed"
       @loop="onLoop"

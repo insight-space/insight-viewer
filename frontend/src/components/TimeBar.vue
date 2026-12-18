@@ -3,6 +3,8 @@ const props = defineProps<{
   playing: boolean
   done: boolean
   loop: boolean
+  speed: number
+  duration: number
   progress: number
   vtimeText: string
   indexText: string
@@ -12,6 +14,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'toggle'): void
+  (e: 'pause'): void
   (e: 'seek', frac: number): void
   (e: 'speed', x: number): void
   (e: 'loop', v: boolean): void
@@ -21,16 +24,8 @@ const emit = defineEmits<{
 
 const speeds = [1, 10, 60, 300, 1200, 6000]
 
-let dragging = false
-
-function onDrag(type: 'start' | 'end'): void {
-  dragging = type === 'start'
-  if (type === 'start') emit('toggle') // 按下即请求暂停（App 幂等处理）
-}
-
 function onInput(ev: Event): void {
-  if (dragging) emit('seek', Number((ev.target as HTMLInputElement).value))
-  else emit('seek', Number((ev.target as HTMLInputElement).value))
+  if (props.duration > 0) emit('seek', (ev.target as HTMLInputElement).valueAsNumber / props.duration)
 }
 </script>
 
@@ -43,7 +38,7 @@ function onInput(ev: Event): void {
     <button class="play" :disabled="!loaded" @click="emit('toggle')">
       {{ playing ? '❚❚ 暂停' : done ? '↻ 重播' : '▶ 播放' }}
     </button>
-    <select class="speed" :value="300" @change="emit('speed', Number(($event.target as HTMLSelectElement).value))">
+    <select class="speed" :value="speed" @change="emit('speed', Number(($event.target as HTMLSelectElement).value))">
       <option v-for="s in speeds" :key="s" :value="s">{{ s }}×</option>
     </select>
     <button class="loop" :class="{ on: loop }" :disabled="!loaded" title="播完自动重播" @click="emit('loop', !loop)">
@@ -54,12 +49,11 @@ function onInput(ev: Event): void {
       class="slider"
       type="range"
       min="0"
-      max="1"
-      step="0.001"
-      :value="progress"
-      :disabled="!loaded"
-      @mousedown="onDrag('start')"
-      @mouseup="onDrag('end')"
+      :max="Math.max(1, duration)"
+      step="1"
+      :value="Math.round(progress * Math.max(1, duration))"
+      :disabled="!loaded || duration === 0"
+      @pointerdown="emit('pause')"
       @input="onInput"
     />
     <span class="index">{{ indexText }}</span>

@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { GLTFLoader, GLTF } from 'three/addons/loaders/GLTFLoader.js'
+import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { LoadGLB } from '../../bindings/insight/viewer/internal/asset/service'
 import type { SceneTwin } from './types'
@@ -40,6 +40,7 @@ export class Viewer3D {
   private gltfCache = new Map<string, GLTF>()
   private flows = new Map<string, FlowPipe | FlowLine>()
   private packets = new PacketLayer(this.scene)
+  private packetsPaused = false
   private clock = new THREE.Clock()
   private loader = new GLTFLoader()
   private rafId = 0
@@ -98,7 +99,7 @@ export class Viewer3D {
       this.rafId = requestAnimationFrame(tick)
       const dt = this.clock.getDelta()
       for (const fp of this.flows.values()) fp.update(dt)
-      this.packets.update(dt)
+      if (!this.packetsPaused) this.packets.update(dt)
       this.orbit.update()
       this.renderer.render(this.scene, this.camera)
     }
@@ -200,8 +201,9 @@ export class Viewer3D {
     const box = new THREE.Box3().setFromObject(obj)
     if (box.isEmpty()) return
     this.helper = new THREE.Box3Helper(box, 0x35d0ff)
-    ;(this.helper.material as THREE.LineBasicMaterial).transparent = true
-    this.helper.material.opacity = 0.9
+    const material = this.helper.material as THREE.LineBasicMaterial
+    material.transparent = true
+    material.opacity = 0.9
     this.scene.add(this.helper)
   }
 
@@ -250,6 +252,10 @@ export class Viewer3D {
 
   feedPackets(events: PacketEvent[]): void {
     this.packets.feed(events)
+  }
+
+  setPacketsPaused(paused: boolean): void {
+    this.packetsPaused = paused
   }
 
   clearPackets(): void {
