@@ -24,6 +24,7 @@ type SceneTransform struct {
 
 // FlowPipeData 流动管道参数（仅 type=flowpipe 的 twin 携带）
 type FlowPipeData struct {
+	Orthogonal   bool    `json:"orthogonal,omitempty"`   // 经过固定折点，沿世界坐标轴走线
 	Points       []Vec3  `json:"points"`                 // 路径折点（局部坐标，米），至少 2 个
 	Radius       float64 `json:"radius"`                 // 管半径（米）
 	Speed        float64 `json:"speed"`                  // 流速（米/秒，负值反向）
@@ -35,6 +36,7 @@ type FlowPipeData struct {
 
 // FlowLineData 流动线参数（仅 type=flowline 的 twin 携带）
 type FlowLineData struct {
+	Orthogonal   bool    `json:"orthogonal,omitempty"`   // 经过固定折点，沿世界坐标轴走线
 	Points       []Vec3  `json:"points"`                 // 路径折点（局部坐标，米），至少 2 个
 	Width        float64 `json:"width"`                  // 线宽（米）
 	Speed        float64 `json:"speed"`                  // 流速（米/秒，负值反向）
@@ -46,6 +48,7 @@ type FlowLineData struct {
 
 // FlowSurfaceData 流动面参数（仅 type=flowsurface 的 twin 携带）
 type FlowSurfaceData struct {
+	Orthogonal   bool    `json:"orthogonal,omitempty"`   // 经过固定折点，沿世界坐标轴走线
 	Points       []Vec3  `json:"points"`                 // 路径折点（局部坐标，米），至少 2 个
 	Width        float64 `json:"width"`                  // 带宽（米）
 	Speed        float64 `json:"speed"`                  // 流速（米/秒，负值反向）
@@ -70,8 +73,16 @@ type TwinBinding struct {
 	When *BindingCond `json:"when,omitempty"`
 }
 
+// ModelLabel 用实例自身的资产锚点定位，引线偏移用世界坐标（米）。
+type ModelLabel struct {
+	AnchorID string `json:"anchorId"`
+	Text     string `json:"text"`
+	Offset   *Vec3  `json:"offset"`
+}
+
 // SceneTwin 场景孪生体（assetId 指向共享资产库模型 id，流动组件无资产）
 type SceneTwin struct {
+	Label     *ModelLabel      `json:"label,omitempty"`
 	Locked    bool             `json:"locked,omitempty"`
 	ID        string           `json:"id"`
 	Component string           `json:"component"` // 渲染组件，不随模板名改变

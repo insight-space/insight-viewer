@@ -202,6 +202,20 @@ func validateComponent(t SceneTwin, anchors map[string]map[string]bool) error {
 	if t.Transform.S[0] == 0 || t.Transform.S[1] == 0 || t.Transform.S[2] == 0 {
 		return fmt.Errorf("transform.s 各轴缩放不能为零")
 	}
+	if l := t.Label; l != nil {
+		if t.Component != "model" {
+			return fmt.Errorf("label 仅适用于模型")
+		}
+		if !anchors[t.AssetID][l.AnchorID] {
+			return fmt.Errorf("label.anchorId: 资产 %q 缺少锚点 %q", t.AssetID, l.AnchorID)
+		}
+		if strings.TrimSpace(l.Text) == "" || len([]rune(l.Text)) > 48 || strings.ContainsAny(l.Text, "\r\n") {
+			return fmt.Errorf("label.text 必须为 1 至 48 字的单行文字")
+		}
+		if l.Offset == nil {
+			return fmt.Errorf("label.offset 缺失")
+		}
+	}
 	switch t.Component {
 	case "model":
 		if !validKey(t.Type) {

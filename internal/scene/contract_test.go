@@ -63,6 +63,27 @@ func checkJSON(t *testing.T, doc SceneDoc, data string) {
 	}
 }
 
+func TestAnchoredLabel(t *testing.T) {
+	label := `"label":{"anchorId":"out","text":"循环泵 01","offset":[-1,2,0]},`
+	data := strings.Replace(connected, `"id":"a"`, label+`"id":"a"`, 1)
+	data = strings.Replace(data, `"points":`, `"orthogonal":true,"points":`, 1)
+	doc, err := readDoc(t, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkJSON(t, doc, data)
+	for _, tc := range []struct{ from, to, issue string }{
+		{`"anchorId":"out","text"`, `"anchorId":"gone","text"`, "gone"},
+		{`"循环泵 01"`, `"   "`, "text"},
+		{`,"offset":[-1,2,0]`, "", "offset"},
+		{`"id":"line"`, label + `"id":"line"`, "label"},
+	} {
+		if _, err := readDoc(t, strings.Replace(data, tc.from, tc.to, 1)); err == nil || !strings.Contains(err.Error(), tc.issue) {
+			t.Errorf("期望 %q, 得到 %v", tc.issue, err)
+		}
+	}
+}
+
 // 管在设备前面，两个设备共享同一修订，且显示名可重复。
 const connected = `{
   "version":"1.1","project":"test","revision":2,"unit":"m",
